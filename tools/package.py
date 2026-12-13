@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "module.prop", "customize.sh", "uninstall.sh", "lib.sh",
-    "action.sh", "skip_mount", "README.md", "LICENSE",
+    "action.sh", "xml.sh", "components.sh", "README.md", "LICENSE",
     "CHANGELOG.md", "META-INF/com/google/android/update-binary",
     "META-INF/com/google/android/updater-script",
 )

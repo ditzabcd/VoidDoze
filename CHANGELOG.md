@@ -1,7 +1,17 @@
 # Changelog
 
-Version 1.0.2 is the current release and uses manual Action only. Version 1.0.0
-included a one-shot boot service; upgrading to 1.0.1 or newer and rebooting removes it.
+Version 1.1.0 is the current release. It adds a static systemless XML overlay,
+aggressive global Doze constants, and reversible GMS Device Admin receiver disabling.
+Version 1.0.0 included a one-shot boot service; reboot after upgrading to remove it.
+
+## 1.1.0
+
+- Remove GMS power-save, data-save, and location exemption entries from discovered system XML overlays.
+- Expand Action to remove runtime GMS system/user Doze exemptions and disable the two Device Admin receivers across installed users.
+- Expand the reversible global profile: faster idle entry, longer light/deep idle intervals, and shorter light-idle maintenance budgets.
+- Apply and roll back individual `DeviceConfig device_idle` keys in addition to `Settings.Global`, for Android 12+ including Android 15.
+- Preserve original XML files for upgrade-safe overlay generation; root manager removes overlays when the module is removed.
+- Document KernelSU metamodule requirement and potential Find My Device/work-profile impact.
 
 ## 1.0.2
 

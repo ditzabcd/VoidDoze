@@ -1,7 +1,7 @@
 id=VoidDoze
 name=VoidDoze
-version=1.0.2
-versionCode=102
+version=1.1.0
+versionCode=110
 author=ditzz
-description=Manual Action-only Doze tuning. No boot scripts, daemon, polling, logging or mount dependency.
+description=Aggressive Doze with systemless GMS XML patch and manual reversible Action.
 updateJson=https://raw.githubusercontent.com/ditzabcd/VoidDoze/main/module.json
