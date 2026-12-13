@@ -24,6 +24,32 @@ save_value() {
     mv -f "$STATE/$1.tmp" "$STATE/$1"
 }
 
+remove_gms_exemption() {
+  umask 077
+  LIST=$(dumpsys deviceidle whitelist 2>/dev/null) || return 1
+  if printf '%s\n' "$LIST" | grep -q '^user,com\.google\.android\.gms,'; then
+    printf '%s\n' 'GMS user exemption found; left unchanged.'
+    return 0
+  fi
+  if ! printf '%s\n' "$LIST" | grep -q '^system,com\.google\.android\.gms,'; then
+    printf '%s\n' 'No full system GMS exemption to remove.'
+    return 0
+  fi
+  if ! dumpsys deviceidle help 2>/dev/null | grep -q 'sys-whitelist'; then
+    printf '%s\n' 'This ROM lacks sys-whitelist; full GMS exemption was not changed.'
+    return 0
+  fi
+  mkdir -p "$STATE" || return 1
+  save_value gms-system removed || return 1
+  dumpsys deviceidle sys-whitelist -"$GMS" >/dev/null 2>&1 || return 1
+  LIST=$(dumpsys deviceidle whitelist 2>/dev/null) || return 1
+  if printf '%s\n' "$LIST" | grep -q '^system,com\.google\.android\.gms,'; then
+    printf '%s\n' 'ROM still reports the full GMS system exemption.'
+    return 1
+  fi
+  printf '%s\n' 'Removed the full GMS system Doze exemption.'
+}
+
 merge_constants() {
   # Preserve vendor/user keys unrelated to the three entry delays.
   printf '%s\n' "$1" | awk -v tuning="$TUNING" '
@@ -62,18 +88,8 @@ apply_profile() {
   fi
   [ "$(read_constants)" = "$TARGET" ] || return 1
 
-  # A user GMS exemption is deliberate; leave it alone. Remove only the full
-  # system exemption, where the ROM supports a reversible sys-whitelist command.
-  LIST=$(dumpsys deviceidle whitelist 2>/dev/null) || return 0
-  if printf '%s\n' "$LIST" | grep -q '^user,com\.google\.android\.gms,'; then
-    return 0
-  fi
-  if printf '%s\n' "$LIST" | grep -q '^system,com\.google\.android\.gms,'; then
-    if dumpsys deviceidle help 2>/dev/null | grep -q 'sys-whitelist'; then
-      save_value gms-system removed || return 1
-      dumpsys deviceidle sys-whitelist -"$GMS" >/dev/null 2>&1
-    fi
-  fi
+  # User-added exemptions are intentional. Only remove the full system entry.
+  remove_gms_exemption || return 1
 }
 
 restore_profile() {
@@ -107,7 +123,7 @@ restore_profile() {
 }
 
 show_status() {
-  printf '%s\n' 'VoidDoze 1.0.1 | ditzz | manual Action only'
+  printf '%s\n' 'VoidDoze 1.0.2 | ditzz | manual Action only'
   CURRENT=$(read_constants) || return 1
   [ -n "$CURRENT" ] || return 1
   if [ -f "$STATE/applied" ]; then
@@ -119,10 +135,23 @@ show_status() {
   else
     printf '%s\n' 'Profile: not applied / restored'
   fi
-  printf '%s\n' 'GMS exemptions (system-excidle alone does not exempt deep Doze):'
   LIST=$(dumpsys deviceidle whitelist 2>/dev/null) || return 1
-  printf '%s\n' "$LIST" | grep ',com\.google\.android\.gms,' ||
-    printf '%s\n' 'No permanent GMS exemption listed.'
+  HAS_SYSTEM=0
+  HAS_USER=0
+  printf '%s\n' "$LIST" | grep -q '^system,com\.google\.android\.gms,' && HAS_SYSTEM=1
+  printf '%s\n' "$LIST" | grep -q '^user,com\.google\.android\.gms,' && HAS_USER=1
+  if [ "$HAS_SYSTEM" -eq 1 ] && [ "$HAS_USER" -eq 1 ]; then
+    printf '%s\n' 'GMS Doze: full system and user exemptions present; GMS remains exempt.'
+  elif [ "$HAS_SYSTEM" -eq 1 ]; then
+    printf '%s\n' 'GMS Doze: full system exemption STILL PRESENT; Android may exempt GMS.'
+  elif [ "$HAS_USER" -eq 1 ]; then
+    printf '%s\n' 'GMS Doze: user exemption retained; remove it manually to let GMS enter Doze.'
+  else
+    printf '%s\n' 'GMS Doze: no full system/user exemption listed; eligible for normal Doze.'
+  fi
+  if printf '%s\n' "$LIST" | grep -q '^system-excidle,com\.google\.android\.gms,'; then
+    printf '%s\n' 'GMS also has a system battery-saver-only exemption (not a full Doze exemption).'
+  fi
   printf '%s\n' 'Device idle state:'
   dumpsys deviceidle 2>/dev/null | grep -E 'm(State|LightState|ScreenOn|Charging|ForceIdle|DeepEnabled|LightEnabled)='
 }

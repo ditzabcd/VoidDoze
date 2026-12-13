@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-ui_print "- VoidDoze 1.0.1 by ditzz"
+ui_print "- VoidDoze 1.0.2 by ditzz"
 [ "${BOOTMODE:-false}" = true ] || abort "Install from a root manager on booted Android."
 [ "${API:-0}" -ge 23 ] || abort "Android 6.0 (API 23) or newer is required."
 

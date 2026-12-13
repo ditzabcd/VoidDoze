@@ -1,7 +1,15 @@
 # Changelog
 
-Version 1.0.1 is the current release and uses manual Action only. Version 1.0.0
-included a one-shot boot service; upgrade to 1.0.1 and reboot to remove it.
+Version 1.0.2 is the current release and uses manual Action only. Version 1.0.0
+included a one-shot boot service; upgrading to 1.0.1 or newer and rebooting removes it.
+
+## 1.0.2
+
+- Clarify that VoidDoze does not modify/patch the Google Play services APK.
+- Show whether GMS still has a full system/user Doze exemption; distinguish the system battery-saver-only entry.
+- Document which parts follow Universal GMS Doze and which changes are deliberately omitted for manual, lightweight operation.
+- Clarify that the aggressive idle-entry timers are global Android settings and affect other apps too.
+- Add a manual `action.sh gms` option to remove only the full system GMS idle exemption.
 
 ## 1.0.1
 

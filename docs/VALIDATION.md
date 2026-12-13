@@ -1,4 +1,4 @@
-# Validasi VoidDoze 1.0.1
+# Validasi VoidDoze 1.0.2
 
 ## Perubahan yang diperiksa
 
@@ -23,6 +23,8 @@ Yang diperiksa:
 - Setting yang diubah pihak lain tidak ditimpa saat apply/restore.
 - Kegagalan menulis setting menyisakan snapshot untuk retry/pemulihan berikutnya.
 - Pengecualian GMS user dihormati; perintah system whitelist tidak didukung dilewati.
+- Status membedakan full system/user Doze exemption dengan system-excidle.
+- Mode `gms` hanya menghapus pengecualian system GMS, mempertahankan setting timer global, dan bisa dipulihkan.
 - Action menolak modul disabled; status saja tidak mengubah pengaturan atau membuat snapshot.
 - Instalasi tidak menerapkan profil; ZIP tidak berisi service, hook boot, initrc, preinit, atau system.prop.
 - Installer menolak API di bawah 23 dan instalasi di luar Android booted.

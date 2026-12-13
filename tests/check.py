@@ -90,6 +90,8 @@ def main():
         run()  # Repeated manual Actions must not overwrite the original backup.
         assert (module / "state/original").read_text().strip() == "null"
         assert "Profile: applied" in run("action.sh", "status").stdout
+        assert "GMS Doze: no full system/user exemption" in run("action.sh", "status").stdout
+        assert "battery-saver-only exemption" in run("action.sh", "status").stdout
         run("uninstall.sh")
         assert read()["constants"] == "null" and read()["gms"] is True
 
@@ -103,11 +105,28 @@ def main():
         reset(user=True)
         run()
         assert read()["gms"] is True and not (module / "state/gms-system").exists()
+        assert "system and user exemptions present" in run("action.sh", "status").stdout
         run("uninstall.sh")
 
         reset(supported=False)
         run()
         assert read().get("gms", True) and not (module / "state/gms-system").exists()
+        assert "full system exemption STILL PRESENT" in run("action.sh", "status").stdout
+
+        # GMS-only Action changes the allowlist, but not global Doze timers.
+        reset(constants="custom_key=7")
+        before = read()["constants"]
+        assert "Removed the full GMS system" in run("action.sh", "gms").stdout
+        assert read()["constants"] == before and read()["gms"] is False
+        run("uninstall.sh")
+        assert read()["constants"] == before and read()["gms"] is True
+
+        reset(constants="custom_key=7", user=True)
+        before = read()["constants"]
+        result = run("action.sh", "gms")
+        assert "GMS user exemption found; left unchanged." in result.stdout
+        assert read()["constants"] == before and read()["gms"] is True
+        assert not (module / "state").exists()
 
         reset()
         run()
