@@ -1,0 +1,14 @@
+#!/sbin/sh
+# Entry point for Magisk's manager. KSU and APatch use their own installers.
+export OUTFD="$2"
+export ZIPFILE="$3"
+if [ ! -r /data/adb/magisk/util_functions.sh ]; then
+  printf '%s\n' 'Install this ZIP from Magisk, KernelSU or APatch on booted Android.'
+  exit 1
+fi
+. /data/adb/magisk/util_functions.sh
+if [ "${MAGISK_VER_CODE:-0}" -lt 20400 ]; then
+  ui_print '! Magisk 20.4 or newer is required.'
+  exit 1
+fi
+install_module
