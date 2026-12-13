@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -26,8 +27,6 @@ if name == "settings":
         if d.get("write_fail",False): rc=1
         else: d["constants"]="null"
     else: rc=2
-elif name == "getprop": print("1" if d.get("boot", True) else "0")
-elif name == "fake_sleep": d["sleeps"]=d.get("sleeps",0)+1
 elif name == "id": print("0")
 elif name == "dumpsys":
     cmd=a[1] if len(a)>1 else "dump"
@@ -58,13 +57,9 @@ def main():
         module.mkdir()
         for script in ROOT.glob("*.sh"):
             shutil.copy2(script, module / script.name)
-        # BusyBox can dispatch sleep internally before PATH lookup. Replace only
-        # the wait command in the test copy so timeout coverage takes no real naps.
-        service = module / "service.sh"
-        service.write_text(service.read_text().replace("  sleep 2", "  fake_sleep 2"))
         bindir = base / "bin"
         bindir.mkdir()
-        for name in ("settings", "dumpsys", "getprop", "fake_sleep", "id"):
+        for name in ("settings", "dumpsys", "id"):
             path = bindir / name
             path.write_text(MOCK)
             path.chmod(0o755)
@@ -80,7 +75,7 @@ def main():
         def read():
             return json.loads(db.read_text())
 
-        def run(script="service.sh", *args, success=True):
+        def run(script="action.sh", *args, success=True):
             result = subprocess.run([BUSYBOX, "ash", str(module / script), *args], env=env,
                                     text=True, capture_output=True, timeout=60)
             if success:
@@ -92,9 +87,9 @@ def main():
         applied = read()["constants"]
         assert "inactive_to=60000" in applied and read()["gms"] is False
         assert (module / "state/original").read_text().strip() == "null"
-        run()  # Reboot/reapply must not overwrite the original backup.
+        run()  # Repeated manual Actions must not overwrite the original backup.
         assert (module / "state/original").read_text().strip() == "null"
-        assert "Profile: applied" in run("voiddoze.sh", "status").stdout
+        assert "Profile: applied" in run("action.sh", "status").stdout
         run("uninstall.sh")
         assert read()["constants"] == "null" and read()["gms"] is True
 
@@ -102,7 +97,7 @@ def main():
         reset(original, gms=False)
         run()
         assert read()["constants"].startswith("idle_to=3600000,custom_key=42,")
-        run("voiddoze.sh", "restore")
+        run("action.sh", "restore")
         assert read()["constants"] == original and read()["gms"] is False
 
         reset(user=True)
@@ -128,6 +123,11 @@ def main():
         reset(write_fail=True)
         result = run(success=False)
         assert result.returncode != 0 and read()["constants"] == "null"
+        data = read()
+        data["write_fail"] = False
+        db.write_text(json.dumps(data))
+        run()
+        assert read()["constants"] != "null"
         run("uninstall.sh")
         assert not (module / "state/applied").exists()
 
@@ -144,12 +144,14 @@ def main():
         run("uninstall.sh")
         assert read()["constants"] == "null" and read()["gms"] is True
 
-        reset(boot=False)
-        run()
-        assert read()["sleeps"] == 120 and read()["constants"] == "null"
+        reset()
+        before = db.read_text()
+        run("action.sh", "status")
+        assert db.read_text() == before and not (module / "state").exists()
         reset()
         (module / "disable").touch()
-        run()
+        result = run(success=False)
+        assert result.returncode != 0
         assert read()["constants"] == "null"
         (module / "disable").unlink()
 
@@ -167,6 +169,7 @@ BOOTMODE=true
         result = subprocess.run([BUSYBOX, "ash", "-c", install], env=env, capture_output=True)
         assert result.returncode == 0, result.stderr
         assert (module / "skip_mount").exists()
+        assert read()["constants"] == "null" and not (module / "state").exists()
         result = subprocess.run([BUSYBOX, "ash", "-c", install.replace("API=35", "API=22")],
                                 env=env, capture_output=True)
         assert result.returncode != 0
@@ -185,6 +188,7 @@ BOOTMODE=true
         assert result.returncode == 0, result.stderr
         assert (module / "state/original").read_text() == "custom_key=old\n"
 
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("package", ROOT / "tools/package.py")
     package = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(package)
@@ -194,13 +198,17 @@ BOOTMODE=true
         assert set(zipped.namelist()) == set(package.FILES)
         assert "module.prop" in zipped.namelist()
         assert not any(name.startswith(("system/", ".git/", "state/")) for name in zipped.namelist())
-        assert (zipped.getinfo("service.sh").external_attr >> 16) & 0o111 == 0o111
+        assert (zipped.getinfo("action.sh").external_attr >> 16) & 0o111 == 0o111
+        boot_hooks = {"service.sh", "post-fs-data.sh", "boot-completed.sh", "post-mount.sh",
+                      "emulated-soft-reboot.sh", "late-load.sh", "system.prop"}
+        assert not boot_hooks.intersection(zipped.namelist())
+        assert not any(name.startswith(("initrc/", "preinit/")) for name in zipped.namelist())
     first = archive.read_bytes()
     package.package()
     assert archive.read_bytes() == first, "Packaging must be reproducible"
     metadata = json.loads((ROOT / "module.json").read_text())
     assert archive.name in metadata["zipUrl"]
-    print("PASS: ash syntax, idle merge/rollback/conflicts/write failures, GMS exemptions, boot timeout, installer and reproducible ZIP.")
+    print("PASS: manual Action, read-only status, no boot hooks, idle merge/rollback/conflicts/write failures, GMS exemptions, installer and reproducible ZIP.")
 
 
 if __name__ == "__main__":

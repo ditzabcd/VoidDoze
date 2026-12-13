@@ -1,20 +1,21 @@
 # VoidDoze
 
-Modul root ringan oleh **ditzz** untuk mempercepat masuk Doze saat layar mati. Satu profil otomatis, tanpa aplikasi, daemon, pemantauan layar berulang, MDE, atau dependensi mount/metamodule.
+Modul root ringan oleh **ditzz** untuk mempercepat masuk Doze saat layar mati. **Manual melalui tombol Action saja**: tanpa skrip boot, service, daemon, polling, proses background yang menetap, runtime logger, MDE, atau dependensi mount/metamodule.
 
 Notifikasi dan pekerjaan latar belakang dapat tertunda saat Doze. Tidak ada jaminan baterai nol persen terpakai atau charging lebih cepat. Belum diuji pada perangkat Android fisik; rilis ini diuji dengan simulasi perintah Android di BusyBox ash.
 
 ## Instalasi
 
 1. Jika memakai YinDoze atau modul pengatur Doze lain, uninstall dahulu dan reboot. Jangan jalankan dua pengatur Doze bersamaan.
-2. Unduh [VoidDoze-v1.0.0.zip](https://github.com/ditzabcd/VoidDoze/releases/download/v1.0.0/VoidDoze-v1.0.0.zip).
+2. Unduh [VoidDoze-v1.0.1.zip](https://github.com/ditzabcd/VoidDoze/releases/download/v1.0.1/VoidDoze-v1.0.1.zip).
 3. Pasang ZIP melalui menu Modules pada Magisk, KernelSU/KernelSU Next, atau APatch, lalu reboot.
+4. Buka KernelSU → Modules → VoidDoze → **Action** untuk menerapkan profil sekaligus melihat status. Skrip langsung selesai setelah itu.
 
-Android 6.0/API 23 atau lebih baru diperlukan. Gunakan root manager yang mendukung format modul Magisk dan skrip `service.sh`; aplikasi pemberi akses `su` saja tidak cukup. Pasang dari Android yang sudah menyala, bukan custom recovery. Implementasi OEM dapat mengabaikan sebagian parameter atau perintah GMS.
+Android 6.0/API 23 atau lebih baru diperlukan. Gunakan root manager yang mendukung format modul Magisk dan tombol Action; aplikasi pemberi akses `su` saja tidak cukup. Pasang dari Android yang sudah menyala, bukan custom recovery. Implementasi OEM dapat mengabaikan sebagian parameter atau perintah GMS.
 
 ## Cara kerja
 
-Skrip berjalan sekali setelah boot selesai, menerapkan profil, lalu keluar. Penantian boot dibatasi 240 detik. Tidak ada proses VoidDoze yang menetap setelah itu.
+Tidak ada kode VoidDoze yang berjalan saat boot atau layar mati. Tombol Action menjalankan skrip singkat untuk menyimpan pengaturan ke Android, lalu keluar. Android sendiri menjalankan Doze berdasarkan pengaturan tersebut. Nilai global dan penghapusan whitelist biasanya bertahan setelah reboot; tidak ada pemeriksaan atau penerapan ulang otomatis jika ROM/aplikasi lain mengubahnya.
 
 | Pengaturan | Nilai | Efek |
 | --- | --- | --- |
@@ -28,25 +29,27 @@ Jika GMS memiliki pengecualian **system** penuh, VoidDoze mencoba menghapusnya l
 
 Tidak ada mode yang perlu dipilih. VoidDoze tidak memalsukan status baterai, memaksa `force-idle`, atau mengubah batas arus/tegangan dan proteksi suhu. Android secara normal keluar dari Doze ketika charging; kecepatan cas tetap ditentukan perangkat, charger, kabel, suhu, dan kondisi baterai.
 
-## Cek status
+## Action dan cek status
 
-Tekan tombol **Action** jika root manager mendukungnya, atau jalankan di terminal Android:
+Tombol **Action** menerapkan profil dan menampilkan hasil. Tekan kembali untuk menerapkan/mengecek secara manual; nilai timer yang sudah sama tidak ditulis ulang. Untuk status saja tanpa mengubah pengaturan, jalankan di terminal Android:
 
 ```sh
-su -c 'sh /data/adb/modules/VoidDoze/voiddoze.sh status'
+su -c 'sh /data/adb/modules/VoidDoze/action.sh status'
 ```
 
-Status menampilkan nilai setting yang terbaca, pengecualian GMS, dan state idle Android. Status `applied` membuktikan setting tersimpan; bukan pengukuran penghematan baterai atau bukti ROM menggunakan setiap timer. Jika pengguna/aplikasi lain mengubah setting setelah profil diterapkan, VoidDoze tidak menimpanya lagi pada boot berikutnya.
+Status menampilkan profil, pengecualian GMS, dan state idle Android secara singkat. Status `applied` membuktikan setting tersimpan; bukan pengukuran penghematan baterai atau bukti ROM menggunakan setiap timer. Jika pengguna/aplikasi lain mengubah setting setelah profil diterapkan ke nilai lain dari profil maupun snapshot awal, Action menolak menimpanya. Tidak ada log yang disimpan.
 
 ## Pemulihan dan uninstall
 
 Pengaturan awal disimpan sebagai teks di `/data/adb/modules/VoidDoze/state/`; cadangan dipertahankan saat upgrade VoidDoze. Untuk memulihkan lalu menonaktifkan modul:
 
 ```sh
-su -c 'sh /data/adb/modules/VoidDoze/voiddoze.sh restore'
+su -c 'sh /data/adb/modules/VoidDoze/action.sh restore'
 ```
 
-Setelah itu disable atau uninstall melalui root manager, lalu reboot. Jika modul tetap aktif, profil akan diterapkan kembali saat boot berikutnya. Disable saja menghentikan skrip, tetapi tidak memulihkan setting global dan penghapusan whitelist yang sudah tersimpan. Uninstall normal menjalankan pemulihan secara otomatis.
+Setelah itu disable atau uninstall melalui root manager, lalu reboot. Profil tidak diterapkan kembali sampai Action ditekan. Disable saja tidak memulihkan setting global dan penghapusan whitelist yang sudah tersimpan. Uninstall normal menjalankan pemulihan sebagai bagian dari permintaan uninstall, bukan proses background rutin.
+
+Upgrade dari 1.0.0 mempertahankan cadangan dan setting yang sudah diterapkan. Versi 1.0.0 punya service boot sekali jalan; reboot setelah upgrade untuk menyelesaikan penggantian versi dan menghapusnya. Versi 1.0.1 tidak menyertakan `service.sh` atau skrip boot lain.
 
 Pemulihan setting dilakukan hanya jika nilainya masih sama dengan nilai terakhir yang diterapkan VoidDoze. Perubahan dari pengguna atau aplikasi lain dibiarkan utuh; salin `state/original` sebelum uninstall bila ingin menyimpan cadangan konflik. Pengecualian system GMS dipulihkan hanya jika tercatat dihapus modul ini. Perubahan whitelist yang dilakukan pihak lain setelah instalasi tidak dapat dibedakan dari perubahan modul.
 
@@ -62,7 +65,7 @@ Tidak ada build, compile, SDK/NDK, download dependency, atau GitHub Actions. Skr
 python3 tools/package.py
 ```
 
-Hasil di folder proyek: `VoidDoze-v1.0.0.zip` dan `VoidDoze-v1.0.0.zip.sha256`. ZIP memuat `module.prop` langsung di root, bukan di subfolder.
+Hasil di folder proyek: `VoidDoze-v1.0.1.zip` dan `VoidDoze-v1.0.1.zip.sha256`. ZIP memuat `module.prop` langsung di root, bukan di subfolder.
 
 ## Validasi pengembangan
 
@@ -70,7 +73,7 @@ Hasil di folder proyek: `VoidDoze-v1.0.0.zip` dan `VoidDoze-v1.0.0.zip.sha256`. 
 python3 tests/check.py
 ```
 
-Tes memakai BusyBox ash lokal, stub perintah Android, dan direktori sementara. Cakupan: merge setting, rollback, upgrade, konflik pengaturan, whitelist GMS, penantian boot, dan layout ZIP. Tes ini tidak memvalidasi boot, charger, notifikasi, atau hasil baterai pada perangkat nyata.
+Tes memakai BusyBox ash lokal, stub perintah Android, dan direktori sementara. Cakupan: Action manual, status tanpa perubahan, tidak ada hook boot dalam ZIP, merge setting, rollback, upgrade, konflik pengaturan, whitelist GMS, dan layout ZIP. Tes ini tidak memvalidasi boot, charger, notifikasi, atau hasil baterai pada perangkat nyata. Detail: [validasi](docs/VALIDATION.md).
 
 ## Lisensi dan referensi
 

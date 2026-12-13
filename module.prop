@@ -1,7 +1,7 @@
 id=VoidDoze
 name=VoidDoze
-version=1.0.0
-versionCode=100
+version=1.0.1
+versionCode=101
 author=ditzz
-description=Lightweight automatic Doze tuning for screen-off standby. No daemon, app, or mount dependency.
+description=Manual Action-only Doze tuning. No boot scripts, daemon, polling, logging or mount dependency.
 updateJson=https://raw.githubusercontent.com/ditzabcd/VoidDoze/main/module.json

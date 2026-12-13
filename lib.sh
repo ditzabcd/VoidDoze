@@ -47,7 +47,8 @@ apply_profile() {
 
   if [ ! -f "$STATE/original" ]; then
     save_value original "$CURRENT" || return 1
-  elif [ -f "$STATE/applied" ] && [ "$CURRENT" != "$(cat "$STATE/applied")" ]; then
+  elif [ -f "$STATE/applied" ] && [ "$CURRENT" != "$(cat "$STATE/applied")" ] &&
+       [ "$CURRENT" != "$(cat "$STATE/original")" ]; then
     # Respect an edit made after this module ran. Do not fight other tuners.
     printf '%s\n' 'Idle settings changed externally; profile not reapplied.'
     return 1
@@ -56,7 +57,9 @@ apply_profile() {
   TARGET=$(merge_constants "$CURRENT") || return 1
   # Journal before modifying Settings so an interrupted write is recoverable.
   save_value applied "$TARGET" || return 1
-  write_constants "$TARGET" || return 1
+  if [ "$CURRENT" != "$TARGET" ]; then
+    write_constants "$TARGET" || return 1
+  fi
   [ "$(read_constants)" = "$TARGET" ] || return 1
 
   # A user GMS exemption is deliberate; leave it alone. Remove only the full
@@ -104,10 +107,11 @@ restore_profile() {
 }
 
 show_status() {
-  printf '%s\n' 'VoidDoze 1.0.0 | ditzz'
-  printf 'Idle constants: %s\n' "$(read_constants)"
+  printf '%s\n' 'VoidDoze 1.0.1 | ditzz | manual Action only'
+  CURRENT=$(read_constants) || return 1
+  [ -n "$CURRENT" ] || return 1
   if [ -f "$STATE/applied" ]; then
-    if [ "$(read_constants)" = "$(cat "$STATE/applied")" ]; then
+    if [ "$CURRENT" = "$(cat "$STATE/applied")" ]; then
       printf '%s\n' 'Profile: applied'
     else
       printf '%s\n' 'Profile: changed externally'
