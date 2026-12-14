@@ -1,99 +1,71 @@
 # VoidDoze
 
-Modul root **Doze agresif** oleh **ditzz**: static systemless XML patch saat instalasi dan penerapan tweak/komponen GMS lewat tombol **Action**. Tidak ada service, daemon, polling, skrip boot, proses background menetap, runtime logger, atau MDE.
+VoidDoze adalah modul KernelSU Next untuk membuat **Google Play services dan Play Store ikut dioptimalkan Doze** dengan menghapus pengecualian allowlist lewat overlay XML, lalu menerapkan satu timer light-idle yang diverifikasi. Semua perubahan runtime diterapkan **sekali saat boot** oleh `boot-completed.sh` (skrip satu kali, bukan daemon), dan tombol **Action** tersedia untuk verifikasi, apply ulang, atau restore.
 
-Notifikasi dan pekerjaan latar belakang dapat tertunda saat Doze. Tidak ada jaminan baterai nol persen terpakai atau charging lebih cepat. Belum diuji pada perangkat Android fisik; rilis ini diuji dengan simulasi perintah Android di BusyBox ash.
+**Batas klaim:** modul tidak memaksa deep Doze atau suspend SoC, dan belum ada pengukuran terkontrol pada perangkat. Notifikasi/FCM dapat tertunda—ini konsekuensi yang diterima. Overlay XML menyalin file sysconfig ROM saat instalasi, jadi modul ini **spesifik ROM**; pasang ulang setelah update ROM. Deep Doze tetap ditentukan Android, sensor gerak, charging, alarm, dan kebijakan vendor.
+
+## Yang diubah pada 1.3.0
+
+- **Overlay XML:** menyalin `/product/etc/sysconfig/google.xml` (dan file sysconfig lain yang cocok) ke overlay modul, lalu menghapus hanya baris pengecualian:
+  - `allow-in-power-save`, `allow-in-data-usage-save`, `allow-unthrottled-location`, dan `allow-ignore-location-settings` untuk `com.google.android.gms`;
+  - `allow-in-power-save-except-idle` untuk `com.android.vending`.
+  - KernelSU memakai direktori partisi di akar modul (`product/`, `system_ext/`, `vendor/`, `odm/`) yang dibaca `meta-overlayfs` dan `VoidZMount`; Magisk memakai `system/product/` dan setara. File `/system/etc/sysconfig` tetap di `system/etc/sysconfig` pada kedua layout (bukan `system/system/...`). Installer membuat `system/` agar metamodule partisi tetap memindai/meng-inject `/system`.
+- **User whitelist runtime:** saat apply, hanya entri **user** `com.google.android.gms`, `com.google.android.gsf`, dan `com.android.vending` yang dihapus lewat `cmd deviceidle whitelist -pkg` dan dicatat untuk restore. Entri `system`/`system-excidle` berasal dari XML ROM dan baru hilang setelah reboot lewat overlay; modul tidak memakai `sys-whitelist` agar tidak mengubah daftar sistem secara persisten.
+- **Timer tunggal:** `Settings.Global device_idle_constants` key `light_after_inactive_to=10000`, ditulis dengan merge dan diverifikasi read-back.
+- **Auto-apply sekali saat boot:** `boot-completed.sh` menjalankan apply lalu keluar. Tidak ada daemon, polling, service, atau logger.
+- **Action:** toggle apply/restore. Restore mengembalikan setting dan hanya entri user whitelist yang pernah dihapus, lalu menulis marker `auto_off` agar boot berikutnya tidak apply lagi sampai Action ditekan.
+
+## Kebutuhan
+
+- Android 6.0+ (API 23) dan KernelSU Next.
+- **Metamodule** untuk KernelSU: `meta-overlayfs`, `VoidZMount` (VFS, tanpa mount), atau metamodule lain yang aktif. Installer memindai `module.prop` dengan `metamodule=true`, marker legacy `/data/adb/metamodule`, dan driver `voidzmount` yang termuat; bila tidak ada metamodule aktif, instalasi berhenti dengan pesan jelas.
+- Magisk memakai overlay bawaan sehingga tidak memerlukan metamodule; installer menaruh XML di `system/product/` dan setara.
 
 ## Instalasi
 
-1. Jika memakai YinDoze atau modul pengatur Doze lain, uninstall dahulu dan reboot. Jangan jalankan dua pengatur Doze bersamaan.
-2. Unduh [VoidDoze-v1.1.0.zip](https://github.com/ditzabcd/VoidDoze/releases/download/v1.1.0/VoidDoze-v1.1.0.zip).
-3. Pasang ZIP melalui menu Modules pada Magisk, KernelSU/KernelSU Next, atau APatch, lalu reboot.
-4. Setelah reboot tersebut, overlay XML aktif. Buka KernelSU → Modules → VoidDoze → **Action** untuk menerapkan profil Doze dan optimasi GMS. Skrip langsung selesai setelah itu.
-
-Android 6.0/API 23 atau lebih baru diperlukan. Gunakan root manager yang mendukung format modul Magisk dan tombol Action; aplikasi pemberi akses `su` saja tidak cukup. Pasang dari Android yang sudah menyala, bukan custom recovery. **KernelSU memerlukan metamodule yang dapat me-mount overlay sistem** (lihat [panduan KernelSU](https://kernelsu.org/guide/module.html)); Magisk/APatch juga perlu mendukung systemless `system/` overlay. Tanpa dukungan mount, tweak Action tetap berjalan tetapi patch XML tidak aktif. Implementasi OEM dapat mengabaikan sebagian parameter atau perintah GMS.
-
-## Cara kerja
-
-Tidak ada skrip VoidDoze yang berjalan saat boot atau layar mati. Installer membuat overlay statis dari file XML sistem, lalu perlu reboot agar overlay di-mount. Tombol Action menjalankan sekali pengaturan global Android, menghapus pengecualian Doze GMS, dan menonaktifkan dua receiver Device Admin GMS untuk setiap user yang memasang GMS. Action keluar setelah selesai; Android sendiri menentukan transisi Doze. Tidak ada penerapan ulang otomatis jika ROM/aplikasi lain mengubah setting atau allowlist.
-
-**Ini patch XML systemless, bukan patch APK Google Play services.** Saat instalasi, VoidDoze memindai XML `sysconfig`/`permissions` pada `system`, `system_ext`, `product`, `vendor`, `odm`, dan `oem`, lalu meng-overlay ulang file yang memberi GMS pengecualian power-save/data/location. File asal disimpan di modul untuk upgrade. Action menghapus pengecualian Doze *system* dan *user* jika tersedia. Sesudah pengecualian hilang, GMS memenuhi syarat untuk Doze normal; Android tetap menentukan kapan Doze aktif.
-
-Timer Doze adalah pengaturan global Android dan memengaruhi aplikasi lain, bukan timer khusus GMS. Action menulis profil ke `Settings.Global` dan, jika tersedia, namespace `DeviceConfig device_idle` agar sesuai dengan Android 12–15. Perubahan receiver hanya menyasar dua komponen GMS. Action menyimpan keadaan awal timer, whitelist, dan receiver agar `restore`/uninstall dapat memulihkannya. Penonaktifan receiver admin dapat mengganggu Find My Device atau pengelolaan perangkat/kerja.
-
-| Pengaturan | Nilai | Efek |
-| --- | --- | --- |
-| `light_after_inactive_to`, `light_pre_idle_to` (Android lama), `light_idle_to_initial_flex` (Android 15) | 10 detik | Mempercepat awal light idle dan memperkecil fleksibilitas alarm awal |
-| `inactive_to`, `idle_after_inactive_to` | 30 detik | Mempercepat tahap awal deep idle, tetap mengikuti motion/sensor dan syarat Android |
-| `light_idle_to`, `light_max_idle_to`, `light_idle_factor` | 15 menit, 6 jam, 2 | Memperpanjang jarak light-idle maintenance sampai batasnya |
-| `light_idle_maintenance_min_budget`, `light_idle_maintenance_max_budget` | 10/30 detik | Membatasi budget maintenance light idle |
-| `idle_to`, `max_idle_to`, `idle_factor` | 1 jam, 6 jam, 3 | Meningkatkan jarak deep-idle maintenance hingga maksimum 6 jam |
-
-Ini bukan jaminan Doze aktif tepat 30 detik setelah layar mati: charging, gerakan, sensor, alarm, aktivitas berjalan, dan kebijakan ROM tetap menentukan transisi. Parameter lain yang tidak tercantum dipertahankan. ROM/OEM masih dapat mengabaikan atau menimpa nilai yang disimpan; cek `dumpsys deviceidle` setelah Action untuk melihat nilai yang benar-benar dibaca Android.
-
-XML menghapus deklarasi allowlist GMS dari file yang ditemukan; Action juga mencoba menghapus pengecualian runtime system/user. `system-excidle` untuk Battery Saver tidak diubah. Receiver yang dinonaktifkan: `auth.managed.admin.DeviceAdminReceiver` dan `mdm.receivers.MdmDeviceAdminReceiver`. Komponen lain, Play Store, prioritas proses, radio, dan sinkronisasi tidak diubah.
-
-VoidDoze tidak mengubah mode charging, memalsukan status baterai, memaksa `force-idle`, atau mengubah batas arus/tegangan dan proteksi suhu. Android secara normal keluar dari Doze ketika charging; kecepatan cas tetap ditentukan perangkat, charger, kabel, suhu, dan kondisi baterai.
-
-## Action dan cek status
-
-Tombol **Action** menerapkan profil agresif: timer global, penghapusan allowlist runtime GMS, dan penonaktifan receiver admin. Untuk status saja tanpa mengubah pengaturan, jalankan di terminal Android:
+1. Bila memakai KernelSU Next dan belum punya metamodule: pasang `meta-overlayfs`, lalu **reboot**.
+2. Pasang `VoidDoze-v1.3.0.zip` dari **KernelSU Next → Modules → Install from storage**.
+3. **Reboot** agar overlay XML berlaku dan `boot-completed.sh` menjalankan apply otomatis.
+4. Verifikasi (opsional, butuh root/ADB):
 
 ```sh
-su -c 'sh /data/adb/modules/VoidDoze/action.sh status'
+su -c 'cmd deviceidle whitelist' | grep -E 'com.google.android.gms|com.android.vending'
+su -c 'settings get global device_idle_constants'
 ```
 
-Perintah opsional untuk menerapkan tindakan GMS saja tanpa menyentuh timer global:
+Setelah reboot, baris allowlist GMS/vending seharusnya tidak muncul lagi (termasuk kategori `system`/`system-excidle`), dan `light_after_inactive_to` bernilai `10000`.
 
-```sh
-su -c 'sh /data/adb/modules/VoidDoze/action.sh gms'
-su -c 'sh /data/adb/modules/VoidDoze/action.sh components'
-```
+## Pemakaian
 
-`components` hanya menonaktifkan dua receiver. Status menampilkan timer, DeviceConfig, allowlist GMS, pengecualian khusus Battery Saver (`system-excidle`), dan state idle Android. Status `applied` membuktikan nilai tersimpan; bukan pengukuran baterai atau bukti ROM mematuhi setiap timer. Tidak ada log yang disimpan.
+- **Normal:** tidak perlu menekan apa pun. Setiap boot, modul menerapkan setting dan menghapus entri user whitelist sekali, lalu berhenti. Entri sistem dari XML ROM hilang setelah reboot lewat overlay.
+- **Action (apply/restore):** Action pertama memastikan/menerapkan perubahan dan menampilkan status; Action berikutnya me-restore setting dan entri user whitelist yang pernah dihapus, serta mematikan auto-apply.
+- **Status:** `action.sh status` untuk laporan sebelum/sesudah, kategori whitelist, dump framework, dan diagnostik kernel.
 
-## Pemulihan dan uninstall
+Restore dari Action **tidak menghapus overlay XML**; overlay hanya hilang saat modul dinonaktifkan atau di-uninstall. Untuk mengembalikan pengecualian GMS sepenuhnya, nonaktifkan/lepas modul lalu reboot.
 
-Pengaturan awal disimpan di `/data/adb/modules/VoidDoze/state/`; cadangan dipertahankan saat upgrade. Overlay XML akan dilepas ketika modul di-uninstall/dinonaktifkan dan perangkat reboot. Sebelum menonaktifkan modul, jalankan `restore` untuk memulihkan timers, whitelist, dan receiver:
+## Batas dan risiko
 
-```sh
-su -c 'sh /data/adb/modules/VoidDoze/action.sh restore'
-```
+- Notifikasi, pesan, sinkronisasi, dan update Play Store dapat tertunda karena GMS/vending keluar dari allowlist.
+- File XML yang di-overlay adalah salinan ROM saat instalasi. Update ROM dapat membuat overlay basi; pasang ulang modul setelah update.
+- Entri `system`/`system-excidle` tidak dapat dihapus dengan aman lewat `cmd deviceidle whitelist`; modul mengandalkan overlay XML untuk itu. Hapus entri sistem secara paksa lewat `sys-whitelist` akan mengubah state `/data/system/deviceidle.xml`, sehingga tidak dilakukan.
+- `dumpsys deviceidle` pada ROM ini tidak mengeluarkan dump lewat shell biasa, sehingga verifikasi nilai efektif framework bisa tidak tersedia; setting tetap diverifikasi lewat read-back.
+- Angka `suspend_stats`, cpuidle, dan wakeup-source bersifat kumulatif dan bukan bukti deep sleep terkontrol.
 
-Setelah itu disable atau uninstall melalui root manager, lalu reboot. Disable saja tidak memulihkan setting runtime; uninstall normal mencoba restore saat manager memanggil `uninstall.sh`.
-
-Upgrade dari 1.0.x mempertahankan snapshot runtime. Upgrade dari 1.0.0 perlu reboot untuk membuang service boot sekali jalan lama. VoidDoze 1.1.0 tidak menyertakan skrip boot.
-
-Pemulihan timer dilakukan hanya jika nilainya masih sama dengan nilai terakhir yang diterapkan. Perubahan lain dibiarkan utuh; salin folder `state/` sebelum uninstall bila ada konflik. Whitelist/receiver dipulihkan hanya jika VoidDoze menyimpan snapshot perubahan itu. XML overlay otomatis dilepas oleh root manager saat modul dibuang.
-
-Versi YinDoze lama tidak menyimpan nilai awal dan menggunakan ID berbeda. VoidDoze tidak dapat menebak/memulihkan pengaturan sebelum versi lama dipasang; uninstall versi lama dahulu sebelum memasang ini. Modul yang pernah dimodifikasi installer lama juga perlu diperiksa atau dipasang ulang secara terpisah.
-
-Jika notifikasi penting terlambat, restore dan uninstall modul. Untuk membandingkan hasil, gunakan durasi screen-off dan kondisi jaringan yang sama sebelum/sesudah, lalu periksa statistik baterai Android; angka persentase sesaat bukan ukuran konsumsi yang presisi.
-
-## Membuat ZIP lokal
-
-Tidak ada build, compile, SDK/NDK, download dependency, atau GitHub Actions. Skrip Python berikut hanya mengompres file yang tercantum eksplisit dan membuat checksum:
-
-```sh
-python3 tools/package.py
-```
-
-Hasil di folder proyek: `VoidDoze-v1.1.0.zip` dan `VoidDoze-v1.1.0.zip.sha256`. ZIP memuat `module.prop` langsung di root, bukan di subfolder.
-
-## Validasi pengembangan
+## Validasi
 
 ```sh
 python3 tests/check.py
+git diff --check
 ```
 
-Tes memakai BusyBox ash lokal, stub perintah Android, dan direktori sementara. Cakupan: XML patch/overlay, Action manual, timer global, receiver multi-user, rollback, konflik pengaturan, whitelist GMS, dan ZIP tanpa hook boot. Tes tidak memvalidasi mount/boot, kompatibilitas OEM, notifikasi, atau hasil baterai pada perangkat nyata. Detail: [validasi](docs/VALIDATION.md).
+Tes menjalankan skrip lewat BusyBox ash dengan perintah Android tiruan: patch XML pada layout KernelSU dan Magisk, apply/restore setting, user whitelist, boot hook dan `auto_off`, konflik eksternal, jurnal uninstall/reinstall, migrasi versi lama, metadata, permission, dan ZIP reproducible. Simulasi ini bukan bukti perilaku pada X6886/XOS 15.1.2.145. Lihat [laporan audit dan validasi](docs/VALIDATION.md).
 
-## Lisensi dan referensi
+## Referensi
 
-Kode proyek ini menggunakan [MIT](LICENSE), copyright ditzz. [Universal GMS Doze](https://github.com/gloeyisk/universal-gms-doze) menjadi referensi patch XML, penghapusan allowlist dan dua receiver Device Admin. VoidDoze menerapkannya dengan file overlay statis yang dibuat saat instalasi dan perubahan runtime hanya ketika Action ditekan; tanpa service boot atau daemon.
-
-- [Android Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)
+- [Android Doze](https://source.android.com/docs/core/power/platform_mgmt)
 - [AOSP Android 15 DeviceIdleController](https://android.googlesource.com/platform/frameworks/base/+/android-15.0.0_r5/apex/jobscheduler/service/java/com/android/server/DeviceIdleController.java)
-- [Magisk module guide](https://topjohnwu.github.io/Magisk/guides.html)
 - [KernelSU module guide](https://kernelsu.org/guide/module.html)
-- [APatch module guide](https://apatch.dev/guide/apm-guide.html)
+- [KernelSU metamodule](https://kernelsu.org/guide/metamodule.html)
+- [Universal GMS Doze](https://github.com/gloeyisk/universal-gms-doze)
+
+Lisensi: MIT. Author: ditzz.

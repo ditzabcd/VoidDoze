@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise actual module scripts under ash with fake Android commands."""
+"""Exercise the one-shot Action, boot hook, installer, and XML overlay under BusyBox ash mocks."""
 import importlib.util
 import json
 import os
@@ -12,74 +12,97 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUSYBOX = shutil.which("busybox") or "/usr/lib/initcpio/busybox"
-MOCK = '''#!/usr/bin/env python3
+MOCK = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 p=Path(os.environ["MOCK_DB"])
 d=json.loads(p.read_text()); a=sys.argv[1:]; name=Path(sys.argv[0]).name
+d.setdefault("calls", []).append([name, *a])
 rc=0
+def listed(pkg):
+    return any(line.split(",")[1] == pkg for line in d["whitelist"] if "," in line)
+def category(pkg, cat):
+    return any(line.split(",")[0] == cat and line.split(",")[1] == pkg
+               for line in d["whitelist"] if "," in line)
 if name == "settings":
-    if a[:3] == ["get","global","device_idle_constants"]: print(d["constants"])
-    elif a[0] == "put":
-        if d.get("write_fail",False): rc=1
+    if a[:3] == ["get", "global", "device_idle_constants"]:
+        print(d["constants"])
+    elif a[:3] == ["put", "global", "device_idle_constants"]:
+        if d.get("write_fail"): rc=1
         else: d["constants"]=a[3]
-    elif a[0] == "delete":
-        if d.get("write_fail",False): rc=1
+    elif a[:3] == ["delete", "global", "device_idle_constants"]:
+        if d.get("write_fail"): rc=1
         else: d["constants"]="null"
     else: rc=2
-elif name == "device_config":
-    d.setdefault("device_config", {})
-    if a[:2] == ["list", "device_idle"]:
-        for key,value in d["device_config"].items(): print(f"{key}={value}")
-    elif a[:2] == ["put", "device_idle"]:
-        if d.get("device_config_fail",False): rc=1
-        else: d["device_config"][a[2]]=a[3]
-    elif a[:2] == ["delete", "device_idle"]:
-        if d.get("device_config_fail",False): rc=1
-        else: d["device_config"].pop(a[2],None)
-    else: rc=2
-elif name == "id": print("0")
-elif name == "pm":
-    if a[:2] == ["list", "users"]:
-        for u in d.get("users", [0]): print(f"UserInfo{{{u}:User{u}:13}}")
-    elif a[:2] == ["list", "packages"]:
-        user=a[a.index("--user")+1] if "--user" in a else "0"
-        if int(user) in d.get("users", [0]): print("package:com.google.android.gms")
-    elif a and a[0] in ("disable", "enable", "default-state"):
-        user=a[a.index("--user")+1]
-        component=a[-1].split("/",1)[-1]
-        if a[0] == "default-state": d.setdefault("components", {}).pop(f"{user}:{component}",None)
-        else: d.setdefault("components", {})[f"{user}:{component}"] = {
-            "disable":"disabled", "enable":"enabled"}[a[0]]
-    else: rc=2
 elif name == "dumpsys":
-    cmd=a[1] if a and a[0] == "deviceidle" and len(a)>1 else (a[0] if a else "dump")
-    if cmd == "whitelist":
-        if d.get("gms",True): print("system,com.google.android.gms,10012")
-        print("system-excidle,com.google.android.gms,10012")
-        if d.get("user",False): print("user,com.google.android.gms,10012")
-        if len(a)>2 and a[2].startswith("-"): d["user"]=False
-        elif len(a)>2 and a[2].startswith("+"): d["user"]=True
-    elif cmd == "help": print("sys-whitelist" if d.get("supported",True) else "whitelist")
-    elif cmd == "sys-whitelist":
-        if not d.get("supported",True): rc=1
-        elif a[2].startswith("-"): d["gms"]=False
-        else: d["gms"]=True
-    elif cmd == "package":
-        print("Package [com.google.android.gms]")
-        for u in d.get("users", [0]):
-            print(f"User {u}:")
-            print("  enabledComponents:")
-            print("  disabledComponents:")
-            for component, state in d.get("components", {}).items():
-                owner, name = component.split(":",1)
-                if int(owner) == u and state in ("enabled", "disabled"):
-                    group="enabled" if state == "enabled" else "disabled"
-                    print(f"    {group}Components:")
-                    print(f"      {name}")
-    else: print("  mState=INACTIVE mLightState=INACTIVE mCharging=false")
+    if a[:1] != ["deviceidle"]:
+        rc=1
+    elif d.get("dump_fail"):
+        rc=1
+    else:
+        if not d.get("dump_key_missing"):
+            value=d.get("effective_override")
+            if value is None:
+                constants=d["constants"]
+                entries={} if constants == "null" else dict(
+                    item.split("=",1) for item in constants.split(",") if "=" in item)
+                ms=entries.get("light_after_inactive_to", "300000")
+                try: value=f"+{int(ms)//1000}s0ms" if int(ms)%1000 == 0 else f"+{ms}ms"
+                except ValueError: value=ms
+            print(f"    light_after_inactive_to={value}")
+        light="false" if d.get("light_disabled") else "true"
+        if not d.get("light_enabled_unknown"):
+            print(f"mLightEnabled={light} mDeepEnabled=true")
+        print("mState=ACTIVE mLightState=ACTIVE mScreenOn=true mCharging=false")
+elif name == "cmd":
+    if a[:1] != ["deviceidle"]:
+        rc=2
+    else:
+        sub=a[1] if len(a) > 1 else ""
+        if sub == "whitelist":
+            if len(a) == 2:
+                print("\n".join(d["whitelist"]))
+            else:
+                for arg in a[2:]:
+                    if not arg: continue
+                    sig, pkg = arg[0], arg[1:]
+                    before=list(d["whitelist"])
+                    if sig == "-":
+                        d["whitelist"]=[line for line in d["whitelist"]
+                                        if not (line.startswith("user,")
+                                                and line.split(",")[1] == pkg)]
+                        if d["whitelist"] == before: rc=1
+                    elif sig == "+" and not category(pkg, "user"):
+                        d["whitelist"].append(f"user,{pkg},10118")
+        elif sub == "sys-whitelist":
+            for arg in a[2:]:
+                if not arg: continue
+                sig, pkg = arg[0], arg[1:]
+                if sig == "-":
+                    d["whitelist"]=[line for line in d["whitelist"]
+                                    if not ("," in line and line.split(",")[1] == pkg)]
+                elif sig == "+" and not listed(pkg):
+                    d["whitelist"].append(f"system,{pkg},10118")
+        else:
+            rc=2
+elif name == "id":
+    print(d.get("uid", "0"))
+elif name == "getprop":
+    print(d.get("props", {}).get(a[0], ""))
 p.write_text(json.dumps(d))
 sys.exit(rc)
+'''
+
+GOOGLE_XML = '''<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <allow-in-power-save package="com.google.android.gms" />
+    <allow-in-data-usage-save package="com.google.android.gms" />
+    <allow-unthrottled-location package="com.google.android.gms" />
+    <allow-ignore-location-settings package="com.google.android.gms" attributionTag="com.google.android.gms.thunderbird" />
+    <allow-in-power-save package="com.google.ambient.streaming" />
+    <allow-in-power-save-except-idle package="com.android.vending" />
+    <allow-in-power-save-except-idle package="com.google.android.apps.turbo" />
+</config>
 '''
 
 
@@ -89,6 +112,7 @@ def main():
     scripts = list(ROOT.glob("*.sh")) + [ROOT / "META-INF/com/google/android/update-binary"]
     for script in scripts:
         subprocess.run([BUSYBOX, "ash", "-n", str(script)], check=True)
+
     with tempfile.TemporaryDirectory(prefix="voiddoze-", dir="/tmp/opencode") as temp:
         base = Path(temp)
         module = base / "module"
@@ -97,208 +121,389 @@ def main():
             shutil.copy2(script, module / script.name)
         bindir = base / "bin"
         bindir.mkdir()
-        for name in ("settings", "device_config", "dumpsys", "id", "pm"):
+        for name in ("settings", "dumpsys", "cmd", "id", "getprop"):
             path = bindir / name
             path.write_text(MOCK)
             path.chmod(0o755)
         db = base / "android.json"
-        env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", MOCK_DB=str(db))
+        rootfs = base / "rootfs"
+        (rootfs / "product/etc/sysconfig").mkdir(parents=True)
+        (rootfs / "product/etc/sysconfig/google.xml").write_text(GOOGLE_XML)
+        (rootfs / "system/etc/sysconfig").mkdir(parents=True)
+        (rootfs / "system/etc/sysconfig/system-google.xml").write_text(GOOGLE_XML)
+        marker = base / "metamodule"
+        marker.touch()
+        modules_root = base / "modules"
+        modules_root.mkdir()
+        env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", MOCK_DB=str(db),
+                   KSU="true", ROOT=str(rootfs), METAMODULE_MARKER=str(marker),
+                   MODULES_ROOT=str(modules_root))
 
         def reset(constants="null", **kwargs):
             shutil.rmtree(module / "state", ignore_errors=True)
-            data = dict(constants=constants, gms=True, user=False, users=[0], components={}, device_config={})
+            data = dict(constants=constants, calls=[],
+                        whitelist=["system-excidle,com.google.android.gms,10118",
+                                   "system-excidle,com.android.vending,10117",
+                                   "system,com.android.vending,10117",
+                                   "user,com.google.android.gms,10118"])
             data.update(kwargs)
             db.write_text(json.dumps(data))
 
         def read():
             return json.loads(db.read_text())
 
-        def run(script="action.sh", *args, success=True):
-            result = subprocess.run([BUSYBOX, "ash", str(module / script), *args], env=env,
+        def run(script="action.sh", *args, success=True, env_override=None):
+            run_env = dict(env)
+            if env_override:
+                run_env.update(env_override)
+            script_path = Path(script)
+            if not script_path.is_absolute():
+                script_path = module / script_path
+            result = subprocess.run([BUSYBOX, "ash", str(script_path), *args], env=run_env,
                                     text=True, capture_output=True, timeout=60)
             if success:
                 assert result.returncode == 0, result.stdout + result.stderr
             return result
 
-        reset()
-        run()
-        applied = read()["constants"]
-        assert "inactive_to=30000" in applied and "max_idle_to=21600000" in applied
-        assert "light_idle_maintenance_max_budget=30000" in applied
-        assert "light_idle_to_initial_flex=10000" in applied
-        assert read()["device_config"]["inactive_to"] == "30000"
-        assert read()["device_config"]["light_idle_to_initial_flex"] == "10000"
-        assert read()["device_config"]["idle_factor"] == "3"
-        assert read()["gms"] is False and read()["components"][
-            "0:com.google.android.gms.auth.managed.admin.DeviceAdminReceiver"] == "disabled"
-        assert (module / "state/original").read_text().strip() == "null"
-        run()  # Repeated manual Actions must not overwrite the original backup.
-        assert (module / "state/original").read_text().strip() == "null"
-        assert "Profile: applied" in run("action.sh", "status").stdout
-        assert "GMS Doze: no full system/user exemption" in run("action.sh", "status").stdout
-        assert "battery-saver-only exemption" in run("action.sh", "status").stdout
-        run("uninstall.sh")
-        assert read()["constants"] == "null" and read()["gms"] is True
-        assert read()["components"] == {}
-        assert read()["device_config"] == {}
-
-        original = "idle_to=3600000,inactive_to=999,custom_key=42,light_after_inactive_to=111"
-        reset(original, gms=False)
-        run()
-        assert read()["constants"].startswith("custom_key=42,")
-        run("action.sh", "restore")
-        assert read()["constants"] == original and read()["gms"] is False
-
-        reset(user=True)
-        run()
-        assert read()["gms"] is False and read()["user"] is False
-        assert (module / "state/gms-user").exists()
-        assert "no full system/user exemption" in run("action.sh", "status").stdout
-        run("uninstall.sh")
-        assert read()["user"] is True and read()["gms"] is True
-
-        # Existing DeviceConfig values for tuned keys are restored; unrelated keys survive.
-        reset(constants="custom_key=7", device_config={"idle_to":"12345", "custom":"keep"})
-        run()
-        assert read()["device_config"]["custom"] == "keep"
-        run("action.sh", "restore")
-        assert read()["device_config"] == {"idle_to":"12345", "custom":"keep"}
-
-        # A post-apply DeviceConfig edit is left untouched and retains its snapshot.
-        reset()
-        run()
-        data=read(); data["device_config"]["inactive_to"]="45000"; db.write_text(json.dumps(data))
-        result=run("action.sh", "restore", success=False)
-        assert result.returncode != 0 and read()["device_config"]["inactive_to"] == "45000"
-        assert (module / "state/device-config-original-inactive_to").exists()
-        data=read(); data["device_config"].pop("inactive_to"); db.write_text(json.dumps(data))
-        run("action.sh", "restore")
-        assert not (module / "state/device-config-original-inactive_to").exists()
-
-        reset(supported=False)
-        run(success=False)
-        assert read().get("gms", True) and not (module / "state/gms-system").exists()
-        assert "full system exemption STILL PRESENT" in run("action.sh", "status").stdout
-
-        # GMS-only Action changes the allowlist, but not global Doze timers.
-        reset(constants="custom_key=7")
-        before = read()["constants"]
-        assert "Removed full GMS system/user" in run("action.sh", "gms").stdout
-        assert read()["constants"] == before and read()["gms"] is False
-        run("uninstall.sh")
-        assert read()["constants"] == before and read()["gms"] is True
-
-        reset(constants="custom_key=7", user=True)
-        before = read()["constants"]
-        result = run("action.sh", "gms")
-        assert "Removed full GMS system/user" in result.stdout
-        assert read()["constants"] == before and read()["user"] is False
-        run("uninstall.sh")
-        assert read()["user"] is True and read()["constants"] == before
-
-        # Component Action covers every installed Android user and preserves
-        # components that were already disabled before VoidDoze ran.
-        reset(users=[0,10], components={
-            "0:com.google.android.gms.auth.managed.admin.DeviceAdminReceiver":"disabled"})
-        run("action.sh", "components")
-        states=read()["components"]
-        assert states["0:com.google.android.gms.auth.managed.admin.DeviceAdminReceiver"] == "disabled"
-        assert states["0:com.google.android.gms.mdm.receivers.MdmDeviceAdminReceiver"] == "disabled"
-        assert states["10:com.google.android.gms.auth.managed.admin.DeviceAdminReceiver"] == "disabled"
-        run("action.sh", "restore")
-        states=read()["components"]
-        assert states["0:com.google.android.gms.auth.managed.admin.DeviceAdminReceiver"] == "disabled"
-        assert "0:com.google.android.gms.mdm.receivers.MdmDeviceAdminReceiver" not in states
-        assert "10:com.google.android.gms.auth.managed.admin.DeviceAdminReceiver" not in states
-
-        reset()
-        run()
-        data = read()
-        data["constants"] = "custom_key=99"
-        db.write_text(json.dumps(data))
-        run(success=False)
-        assert read()["constants"] == "custom_key=99"
-        result = run("uninstall.sh", success=False)
-        assert result.returncode != 0 and read()["constants"] == "custom_key=99"
-        assert (module / "state/original").exists() and read()["gms"] is True
-
-        reset(write_fail=True)
-        result = run(success=False)
-        assert result.returncode != 0 and read()["constants"] == "null"
-        data = read()
-        data["write_fail"] = False
-        db.write_text(json.dumps(data))
-        run()
-        assert read()["constants"] != "null"
-        run("uninstall.sh")
-        assert not (module / "state/applied").exists()
-
-        reset()
-        run()
-        data = read()
-        data["write_fail"] = True
-        db.write_text(json.dumps(data))
-        result = run("uninstall.sh", success=False)
-        assert result.returncode != 0 and (module / "state/original").exists()
-        data = read()
-        data["write_fail"] = False
-        db.write_text(json.dumps(data))
-        run("uninstall.sh")
-        assert read()["constants"] == "null" and read()["gms"] is True
-
-        reset()
-        before = db.read_text()
-        run("action.sh", "status")
-        assert db.read_text() == before and not (module / "state").exists()
-        reset()
-        (module / "disable").touch()
-        result = run(success=False)
-        assert result.returncode != 0
-        assert read()["constants"] == "null"
-        (module / "disable").unlink()
-
-        reset()
-        root=base / "system-root"
-        xml_dir=root / "system/etc/sysconfig"
-        xml_dir.mkdir(parents=True)
-        xml_source=xml_dir / "gms.xml"
-        xml_source.write_text('''<?xml version="1.0"?>\n<config>\n  <!-- keep this comment -->\n  <allow-in-power-save package="com.google.android.gms"/>\n  <allow-in-power-save-except-idle package='com.google.android.gms'/>\n  <allow-in-data-usage-save package="com.google.android.gms"></allow-in-data-usage-save>\n  <allow-unthrottled-location package="com.google.android.gms" />\n  <allow-ignore-location-settings package="com.google.android.gms"/>\n  <allow-in-power-save package="com.example.other"/>\n</config>\n''')
-        install = f'''
-ui_print() {{ printf '%s\\n' "$1"; }}
+        def install(modpath, override=None):
+            install_env = dict(env)
+            if override:
+                install_env.update(override)
+            install_script = f'''
+ui_print() {{ :; }}
 abort() {{ printf '%s\\n' "$1"; exit 1; }}
 set_perm() {{ :; }}
 set_perm_recursive() {{ :; }}
-MODPATH='{module}'
+MODPATH='{modpath}'
 API=35
 BOOTMODE=true
-XML_ROOT='{root}'
 . "$MODPATH/customize.sh"
 '''
-        result = subprocess.run([BUSYBOX, "ash", "-c", install], env=env, capture_output=True)
-        assert result.returncode == 0, result.stderr
-        assert not (module / "skip_mount").exists()
-        patched=(module / "system/etc/sysconfig/gms.xml").read_text()
-        assert "com.google.android.gms" not in patched
-        assert "com.example.other" in patched and "keep this comment" in patched
-        assert (module / "xml-original/system/etc/sysconfig/gms.xml").read_text() == xml_source.read_text()
-        assert read()["constants"] == "null" and not (module / "state").exists()
-        result = subprocess.run([BUSYBOX, "ash", "-c", install.replace("API=35", "API=22")],
-                                env=env, capture_output=True)
-        assert result.returncode != 0
+            return subprocess.run([BUSYBOX, "ash", "-c", install_script], env=install_env,
+                                  text=True, capture_output=True)
 
-        result = subprocess.run([BUSYBOX, "ash", "-c", install.replace("BOOTMODE=true", "BOOTMODE=false")],
-                                env=env, capture_output=True)
-        assert result.returncode != 0
+        def has_pkg(pkg):
+            return any(line.split(",")[1] == pkg for line in read()["whitelist"] if "," in line)
 
-        # Exercise customize.sh's real upgrade copy against a fake old module.
-        old = base / "old"
-        (old / "state").mkdir(parents=True)
-        (old / "state/original").write_text("custom_key=old\n")
-        installer = module / "customize.sh"
-        installer.write_text(installer.read_text().replace("OLD=/data/adb/modules/VoidDoze", f"OLD='{old}'"))
-        result = subprocess.run([BUSYBOX, "ash", "-c", install], env=env, capture_output=True)
-        assert result.returncode == 0, result.stderr
-        assert (module / "state/original").read_text() == "custom_key=old\n"
+        def has_category(pkg, cat):
+            return any(line.split(",")[0] == cat and line.split(",")[1] == pkg
+                       for line in read()["whitelist"] if "," in line)
+
+        def journal():
+            path = module / "state/whitelist"
+            return path.read_text().splitlines() if path.is_file() else []
+
+        def cmd_calls():
+            return [call for call in read()["calls"] if call[0] == "cmd"]
+
+        # Default KSU Action applies once, reports the framework value, then toggles to restore.
+        reset("custom=7,light_after_inactive_to=20000,another=ok", props={
+            "ro.build.version.release": "15", "ro.build.version.sdk": "35",
+            "ro.product.model": "test", "ro.soc.model": "test-soc"})
+        result = run()
+        assert "CONFIGURED: Settings.Global light_after_inactive_to=10000 ms" in result.stdout
+        assert "Framework effective value: +10s0ms (matches" in result.stdout
+        assert "com.google.android.gms user entry removed" in result.stdout
+        assert "XML overlay applies after reboot" in result.stdout
+        assert read()["constants"] == "custom=7,another=ok,light_after_inactive_to=10000"
+        assert not has_category("com.google.android.gms", "user")
+        assert has_category("com.google.android.gms", "system-excidle")
+        assert has_category("com.android.vending", "system")
+        assert has_category("com.android.vending", "system-excidle")
+        assert journal() == ["user:com.google.android.gms"]
+        assert all(call[1:3] == ["deviceidle", "whitelist"] for call in cmd_calls())
+        writes = [call for call in read()["calls"] if call[:2] == ["settings", "put"]]
+        assert len(writes) == 1
+        result = run("action.sh", "status")
+        assert "VoidDoze setting: managed; restore available" in result.stdout
+        assert "user entry removed by VoidDoze (restore available)" in result.stdout
+        assert "DeviceIdle state (observation only)" in result.stdout
+        assert not any(call[0] in ("pm", "device_config") for call in read()["calls"])
+        run()
+        assert read()["constants"] == "custom=7,light_after_inactive_to=20000,another=ok"
+        assert has_category("com.google.android.gms", "user")
+        assert has_category("com.google.android.gms", "system-excidle")
+        assert has_category("com.android.vending", "system")
+        assert not journal()
+        assert not (module / "state/original").exists()
+
+        # Boot hook applies once and exits silently; auto_off suppresses it after a restore.
+        reset("custom=boot,light_after_inactive_to=20000")
+        (module / "auto_off").unlink(missing_ok=True)
+        result = run("boot-completed.sh")
+        assert result.stdout.strip() == ""
+        assert read()["constants"] == "custom=boot,light_after_inactive_to=10000"
+        assert not has_category("com.google.android.gms", "user")
+        assert has_category("com.google.android.gms", "system-excidle")
+        assert has_category("com.android.vending", "system")
+        assert journal() == ["user:com.google.android.gms"]
+        (module / "auto_off").touch()
+        reset("custom=optout,light_after_inactive_to=20000")
+        result = run("boot-completed.sh")
+        assert result.stdout.strip() == "" and read()["constants"] == "custom=optout,light_after_inactive_to=20000"
+        assert has_category("com.google.android.gms", "user")
+        (module / "auto_off").unlink()
+        run()
+        assert read()["constants"] == "custom=optout,light_after_inactive_to=10000"
+        assert not has_category("com.google.android.gms", "user")
+        assert not (module / "auto_off").exists()
+
+        # KernelSU/meta-overlayfs reads partition roots, not system/product.
+        reset()
+        assert install(module).returncode == 0
+        overlay = module / "product/etc/sysconfig/google.xml"
+        assert overlay.is_file()
+        assert (module / "system").is_dir()
+        assert not (module / "system/product").exists()
+        patched = overlay.read_text()
+        assert "allow-in-power-save package=\"com.google.android.gms\"" not in patched
+        assert "allow-in-data-usage-save package=\"com.google.android.gms\"" not in patched
+        assert "allow-unthrottled-location package=\"com.google.android.gms\"" not in patched
+        assert "allow-ignore-location-settings package=\"com.google.android.gms\"" not in patched
+        assert "allow-in-power-save-except-idle package=\"com.android.vending\"" not in patched
+        assert "com.google.ambient.streaming" in patched
+        system_overlay = module / "system/etc/sysconfig/system-google.xml"
+        assert system_overlay.is_file()
+        assert "allow-in-power-save package=\"com.google.android.gms\"" not in system_overlay.read_text()
+        assert (rootfs / "product/etc/sysconfig/google.xml").read_text() == GOOGLE_XML
+        assert (rootfs / "system/etc/sysconfig/system-google.xml").read_text() == GOOGLE_XML
+        shutil.rmtree(module / "product")
+        shutil.rmtree(module / "system")
+
+        # A mountless metamodule (VoidZMount) declares metamodule=true instead
+        # of creating /data/adb/metamodule, so marker-only detection is wrong.
+        vzm = modules_root / "voidzmount"
+        vzm.mkdir()
+        (vzm / "module.prop").write_text("id=voidzmount\nmetamodule=true\n")
+        missing_marker = str(base / "missing-metamodule")
+        result = install(module, {"METAMODULE_MARKER": missing_marker})
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (module / "product/etc/sysconfig/google.xml").is_file()
+        shutil.rmtree(module / "product")
+        shutil.rmtree(module / "system")
+
+        # A disabled metamodule is not active and must not satisfy the check.
+        (vzm / "disable").touch()
+        result = install(module, {"METAMODULE_MARKER": missing_marker})
+        assert result.returncode != 0 and "metamodule" in result.stdout
+        empty_root = base / "empty-modules"
+        empty_root.mkdir()
+
+        # Magisk uses system/product/ and never sees the KernelSU layout.
+        magisk_module = base / "magisk-module"
+        magisk_module.mkdir()
+        for script in ROOT.glob("*.sh"):
+            shutil.copy2(script, magisk_module / script.name)
+        result = install(magisk_module, {"KSU": "", "KSU_NEXT": "", "KSU_VER_CODE": "",
+                                         "METAMODULE_MARKER": str(base / "missing")})
+        assert result.returncode == 0, result.stdout + result.stderr
+        magisk_overlay = magisk_module / "system/product/etc/sysconfig/google.xml"
+        assert magisk_overlay.is_file()
+        assert not (magisk_module / "product").exists()
+        assert not (magisk_module / "system/system").exists()
+        assert (magisk_module / "system/etc/sysconfig/system-google.xml").is_file()
+        assert "allow-in-power-save package=\"com.google.android.gms\"" not in magisk_overlay.read_text()
+        assert "allow-in-power-save-except-idle package=\"com.android.vending\"" not in magisk_overlay.read_text()
+
+        # A KernelSU install without any active metamodule refuses to ship an
+        # overlay that cannot be injected.
+        result = install(module, {"METAMODULE_MARKER": missing_marker,
+                                  "MODULES_ROOT": str(empty_root)})
+        assert result.returncode != 0 and "metamodule" in result.stdout
+
+        # Null original is restored using settings delete, not an empty profile string.
+        reset()
+        run()
+        assert read()["constants"] == "light_after_inactive_to=10000"
+        run()
+        assert read()["constants"] == "null"
+        assert any(call[:3] == ["settings", "delete", "global"] for call in read()["calls"])
+
+        # A ROM without the key is never written; explicit light-idle disable also skips.
+        reset("custom=1")
+        result = run()
+        assert "does not define light_after_inactive_to" in result.stdout
+        assert read()["constants"] == "custom=1" and not (module / "state").exists()
+        assert not any(call[:2] == ["settings", "put"] for call in read()["calls"])
+        reset("light_after_inactive_to=20000", light_disabled=True)
+        result = run()
+        assert "framework reports light idle disabled" in result.stdout
+        assert read()["constants"] == "light_after_inactive_to=20000" and not (module / "state").exists()
+        reset("light_after_inactive_to=20000", light_enabled_unknown=True)
+        run()
+        assert read()["constants"] == "light_after_inactive_to=10000"
+
+        # A failed dump does not block the verified setting write on ROMs that hide the dump.
+        reset("custom=1,light_after_inactive_to=20000", dump_fail=True)
+        run()
+        assert read()["constants"] == "custom=1,light_after_inactive_to=10000"
+
+        # Do not claim success if Settings command fails; retain the original for retry/restore.
+        reset("custom=9,light_after_inactive_to=20000", write_fail=True)
+        result = run(success=False)
+        assert "Settings.Global write failed" in result.stdout
+        assert (module / "state/original").read_text().strip() == "custom=9,light_after_inactive_to=20000"
+        data = read(); data["write_fail"] = False; db.write_text(json.dumps(data))
+        run("action.sh", "apply")
+        assert read()["constants"] == "custom=9,light_after_inactive_to=10000"
+        run("action.sh", "restore")
+        assert read()["constants"] == "custom=9,light_after_inactive_to=20000"
+
+        # Framework output is reported honestly when Settings and effective state disagree.
+        reset("custom=5,light_after_inactive_to=20000", effective_override="5m")
+        result = run("action.sh", "apply")
+        assert "does not confirm the requested 10000 ms" in result.stdout
+        assert read()["constants"] == "custom=5,light_after_inactive_to=10000"
+        run("action.sh", "restore")
+
+        # External changes are not overwritten; conflict remains recoverable.
+        reset("custom=2,light_after_inactive_to=20000")
+        run("action.sh", "apply")
+        data = read(); data["constants"] = "custom=changed"; db.write_text(json.dumps(data))
+        result = run("action.sh", "restore", success=False)
+        assert "CONFLICT: Settings.Global changed outside VoidDoze" in result.stdout
+        assert read()["constants"] == "custom=changed" and (module / "state/original").exists()
+
+        # Uninstall entry point uses the same verified rollback path.
+        reset("custom=uninstall,light_after_inactive_to=20000")
+        run("action.sh", "apply")
+        run("uninstall.sh")
+        assert read()["constants"] == "custom=uninstall,light_after_inactive_to=20000"
+        assert has_category("com.google.android.gms", "user")
+        assert has_category("com.google.android.gms", "system-excidle")
+
+        # A conflicting uninstall preserves its journal outside the removed module.
+        reset("custom=uninstall,light_after_inactive_to=20000")
+        recovery_root = base / "adb"
+        recovery_module = base / "recovery-module"
+        recovery_module.mkdir()
+        for script in ROOT.glob("*.sh"):
+            destination = recovery_module / script.name
+            shutil.copy2(script, destination)
+            destination.write_text(destination.read_text().replace("/data/adb", str(recovery_root)))
+        run(str(recovery_module / "action.sh"), "apply")
+        data = read(); data["constants"] = "custom=changed"; db.write_text(json.dumps(data))
+        result = run(str(recovery_module / "uninstall.sh"), success=False)
+        assert "snapshot preserved" in result.stdout
+        pending = recovery_root / "VoidDoze-restore"
+        assert (pending / "original").read_text().strip() == "custom=uninstall,light_after_inactive_to=20000"
+        assert (pending / "applied").read_text().strip() == "custom=uninstall,light_after_inactive_to=10000"
+        assert (pending / "whitelist").is_file()
+
+        # Reinstall imports the pending journal, allowing a later safe restore retry.
+        reinstalled = base / "reinstalled"
+        reinstalled.mkdir()
+        for script in ROOT.glob("*.sh"):
+            destination = reinstalled / script.name
+            shutil.copy2(script, destination)
+            destination.write_text(destination.read_text().replace("/data/adb", str(recovery_root)))
+        install_env = dict(env)
+        install_recovery = f'''
+ui_print() {{ :; }}
+abort() {{ printf '%s\\n' "$1"; exit 1; }}
+set_perm() {{ :; }}
+set_perm_recursive() {{ :; }}
+MODPATH='{reinstalled}'
+API=35
+BOOTMODE=true
+. "$MODPATH/customize.sh"
+'''
+        result = subprocess.run([BUSYBOX, "ash", "-c", install_recovery], env=install_env,
+                                text=True, capture_output=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (reinstalled / "state/original").read_text().strip() == "custom=uninstall,light_after_inactive_to=20000"
+        result = run(str(reinstalled / "action.sh"), success=False)
+        assert "CONFLICT: Settings.Global changed outside VoidDoze" in result.stdout
+        assert pending.is_dir()
+        data = read(); data["constants"] = "custom=uninstall,light_after_inactive_to=10000"; db.write_text(json.dumps(data))
+        run(str(reinstalled / "action.sh"))
+        assert read()["constants"] == "custom=uninstall,light_after_inactive_to=20000"
+        assert not pending.exists()
+
+        # Recover a journal interrupted before the applied value was recorded.
+        reset("custom=partial,light_after_inactive_to=20000")
+        (module / "state").mkdir()
+        (module / "state/original").write_text("custom=partial,light_after_inactive_to=20000\n")
+        result = run("action.sh", "restore")
+        assert "Already at original value" in result.stdout
+        assert not (module / "state/original").exists()
+
+        reset("custom=partial")
+        (module / "state").mkdir()
+        (module / "state/applied").write_text("unrelated=applied\n")
+        result = run("action.sh", "restore", success=False)
+        assert "original snapshot is missing" in result.stdout
+        assert read()["constants"] == "custom=partial"
+        shutil.rmtree(module / "state")
+        (module / "auto_off").unlink(missing_ok=True)
+
+        # An already matching value is left unmanaged, so Action does not claim ownership.
+        reset("other=1,light_after_inactive_to=10000")
+        result = run("action.sh", "apply")
+        assert "Already set to 10000 ms by another source" in result.stdout
+        assert not (module / "state/original").exists()
+        shutil.rmtree(module / "state", ignore_errors=True)
+
+        # Disabled modules allow a safe restore, but cannot apply a new change.
+        reset("custom=3,light_after_inactive_to=20000")
+        before = db.read_text()
+        run("action.sh", "status")
+        assert db.read_text() != before  # The mock records reads; setting value remains unchanged.
+        assert read()["constants"] == "custom=3,light_after_inactive_to=20000" and not (module / "state").exists()
+        run("action.sh", "apply")
+        (module / "disable").touch()
+        result = run(success=False)
+        assert "RESTORED: original Settings.Global value verified." in result.stdout
+        assert read()["constants"] == "custom=3,light_after_inactive_to=20000"
+        result = run("action.sh", "apply", success=False)
+        assert "Module is disabled" in result.stdout and read()["constants"] == "custom=3,light_after_inactive_to=20000"
+        (module / "disable").unlink()
+        data = read(); data["uid"] = "2000"; db.write_text(json.dumps(data))
+        result = run("action.sh", "apply", success=False)
+        assert result.returncode != 0 and "Root access required" in result.stdout
+        assert read()["constants"] == "custom=3,light_after_inactive_to=20000"
+
+        # No GMS/package/charging/CPU/kernel write APIs are called by the Action.
+        assert not any(call[0] in ("pm", "device_config") for call in read()["calls"])
+        for call in read()["calls"]:
+            assert call[0] != "dumpsys" or call[1:] == ["deviceidle"]
+
+        # Upgrade from legacy VoidDoze asks its existing action to restore before installation.
+        legacy = base / "legacy"
+        legacy.mkdir()
+        (legacy / "module.prop").write_text("id=VoidDoze\nversion=1.1.0\nversionCode=110\n")
+        marker_path = base / "legacy-restored"
+        (legacy / "action.sh").write_text(
+            f'#!/system/bin/sh\n[ "$1" = restore ] || exit 2\nprintf restored > "{marker_path}"\n')
+        (legacy / "action.sh").chmod(0o755)
+        customize = (module / "customize.sh").read_text().replace(
+            "OLD=/data/adb/modules/VoidDoze", f"OLD='{legacy}'")
+        (module / "customize.sh").write_text(customize)
+        result = install(module)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert marker_path.read_text() == "restored"
+
+        # Upgrade between current versions copies the rollback journal unchanged.
+        current = base / "current"
+        (current / "state").mkdir(parents=True)
+        (current / "module.prop").write_text("id=VoidDoze\nversion=1.2.0\nversionCode=120\n")
+        (current / "state/original").write_text("custom=keep\n")
+        (current / "state/applied").write_text("custom=keep,light_after_inactive_to=10000\n")
+        (module / "customize.sh").write_text(
+            customize.replace(f"OLD='{legacy}'", f"OLD='{current}'"))
+        result = install(module)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (module / "state/original").read_text() == "custom=keep\n"
+
+        # Legacy restore failure blocks the upgrade instead of silently losing state.
+        failing = base / "failing-legacy"
+        failing.mkdir()
+        (failing / "module.prop").write_text("id=VoidDoze\nversion=1.1.0\nversionCode=110\n")
+        (failing / "action.sh").write_text('#!/system/bin/sh\nexit 1\n')
+        (failing / "action.sh").chmod(0o755)
+        (module / "customize.sh").write_text(customize.replace(f"OLD='{legacy}'", f"OLD='{failing}'"))
+        result = install(module)
+        assert result.returncode != 0 and "Legacy restore failed" in result.stdout
 
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("package", ROOT / "tools/package.py")
@@ -307,20 +512,23 @@ XML_ROOT='{root}'
     archive = package.package()
     with zipfile.ZipFile(archive) as zipped:
         assert zipped.testzip() is None
-        assert set(zipped.namelist()) == set(package.FILES)
-        assert "module.prop" in zipped.namelist()
-        assert not any(name.startswith(("system/", "xml-original/", ".git/", "state/")) for name in zipped.namelist())
-        assert (zipped.getinfo("action.sh").external_attr >> 16) & 0o111 == 0o111
-        boot_hooks = {"service.sh", "post-fs-data.sh", "boot-completed.sh", "post-mount.sh",
-                      "emulated-soft-reboot.sh", "late-load.sh", "system.prop"}
-        assert not boot_hooks.intersection(zipped.namelist())
-        assert not any(name.startswith(("initrc/", "preinit/")) for name in zipped.namelist())
+        names = set(zipped.namelist())
+        assert names == set(package.FILES)
+        assert {"module.prop", "action.sh", "customize.sh", "uninstall.sh",
+                "boot-completed.sh"} <= names
+        assert not {"lib.sh", "components.sh", "xml.sh", "service.sh", "post-fs-data.sh"} & names
+        assert not any(name.startswith(("state/", ".git/")) for name in names)
+        for name in ("action.sh", "customize.sh", "uninstall.sh", "boot-completed.sh",
+                     "META-INF/com/google/android/update-binary"):
+            assert (zipped.getinfo(name).external_attr >> 16) & 0o111 == 0o111
     first = archive.read_bytes()
     package.package()
     assert archive.read_bytes() == first, "Packaging must be reproducible"
+    prop = (ROOT / "module.prop").read_text()
     metadata = json.loads((ROOT / "module.json").read_text())
+    assert "version=1.3.0" in prop and "versionCode=130" in prop
     assert archive.name in metadata["zipUrl"]
-    print("PASS: manual Action, aggressive idle timers, XML overlays, component/allowlist rollback, no boot hooks, installer and reproducible ZIP.")
+    print("PASS: XML overlay, boot auto-apply, GMS whitelist, verified setting, recovery, packaging.")
 
 
 if __name__ == "__main__":

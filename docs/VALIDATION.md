@@ -1,42 +1,58 @@
-# Validasi VoidDoze 1.1.0
+# Audit dan validasi VoidDoze 1.3.0
 
-## Perubahan yang diperiksa
+## Ringkasan
 
-Implementasi sebelumnya mengubah XML modul lain, menonaktifkan komponen GMS, menulis OOM score, dan mengganti seluruh `device_idle_constants`. Uninstall menghapus seluruh setting tersebut dan mengubah sinkronisasi/backup/appops tanpa cadangan.
+1.3.0 menambahkan jalur yang sengaja ditolak pada 1.2.0: overlay XML untuk mencabut pengecualian Doze GMS/vending, auto-apply sekali saat boot, dan penghapusan entri **user** whitelist. Ini keputusan pemilik perangkat dengan risiko yang diterima (notifikasi/FCM dapat tertunda). Modul tetap tanpa daemon, polling, service panjang, atau logger.
 
-VoidDoze membuat overlay XML saat instalasi dan memakai Action manual untuk timer global, allowlist GMS, serta dua receiver Device Admin. Tidak ada service atau hook boot. Perubahan runtime disimpan bersama snapshot awal dan dipulihkan secara kondisional. Overlay merupakan file systemless dan dilepas root manager ketika modul dinonaktifkan/dihapus.
+## Temuan pada perangkat uji
 
-## Menjalankan pemeriksaan lokal
+Pemeriksaan read-only melalui ADB pada Infinix X6886, Android 15 (SDK 35), build `X6886-15.1.2.145SP10(OP001PF001AZ)`:
+
+- `/product/etc/sysconfig/google.xml` memuat `allow-in-power-save`, `allow-in-data-usage-save`, `allow-unthrottled-location`, dan `allow-ignore-location-settings` untuk `com.google.android.gms`, serta `allow-in-power-save-except-idle` untuk `com.android.vending` pada baris 31.
+- `cmd deviceidle whitelist` berfungsi dan menampilkan `com.google.android.gms` serta `com.android.vending` pada kategori `system-excidle`; `com.android.vending` juga muncul pada kategori `system`.
+- `dumpsys deviceidle` tanpa argumen tidak mengeluarkan data lewat `adb shell`, sehingga nilai efektif framework tidak dapat dibaca dari shell biasa; read-back Settings tetap dapat diverifikasi.
+- `adb shell su` tidak tersedia; status `/data/adb` hanya dapat diperiksa oleh skrip modul saat instalasi/root manager.
+
+## Keputusan implementasi
+
+- Overlay XML dibuat **saat instalasi** dengan menyalin file sysconfig yang cocok dan menghapus hanya baris pengecualian GMS/vending. File asli tidak diubah; menonaktifkan atau menghapus modul menghapus overlay. Overlay bersifat spesifik ROM dan harus dipasang ulang setelah update ROM.
+- KernelSU memerlukan metamodule aktif. Installer memindai `module.prop` dengan `metamodule=true`, marker legacy `/data/adb/metamodule`, dan driver `voidzmount` di `/proc/modules`, lalu berhenti dengan instruksi bila tidak ada. Ini penting untuk `VoidZMount` yang bekerja lewat VFS tanpa mount dan tanpa marker legacy. Magisk memakai overlay bawaan. Partition root (`product/`, `system_ext/`, `vendor/`, `odm/`) dipakai untuk metamodule KernelSU; Magisk memakai `system/product/` dan setara, sedangkan `/system/etc/sysconfig` tetap `system/etc/sysconfig` pada kedua layout.
+- Runtime whitelist hanya menghapus entri **user** lewat `cmd deviceidle whitelist -pkg` dengan fallback `dumpsys`, lalu memverifikasi ulang daftar. Entri `system`/`system-excidle` tidak disentuh dan dilaporkan akan hilang lewat overlay XML setelah reboot; `sys-whitelist` tidak dipakai.
+- Timer tetap satu key: `light_after_inactive_to=10000`, merge tanpa mengubah key lain, read-back diverifikasi.
+- Auto-apply dijalankan `boot-completed.sh` (tahap boot-completed, sekali, lalu keluar). Restore Action menulis marker `auto_off` agar boot tidak menerapkan lagi; apply menghapus marker.
+- Restore Action mengembalikan setting dan whitelist, tetapi tidak menghapus overlay XML karena overlay hanya hilang saat modul dinonaktifkan/dilepas.
+- Jurnal konflik uninstall sekarang mencakup `original`, `applied`, dan `whitelist`; reinstall mengimpor ketiganya bila konsisten.
+
+## Pemeriksaan lokal
 
 ```sh
 python3 tests/check.py
+git diff --check
+python3 -m py_compile tests/check.py tools/package.py
+python3 -m json.tool module.json
+sh -n action.sh customize.sh uninstall.sh boot-completed.sh META-INF/com/google/android/update-binary
 ```
 
-Tes menjalankan skrip modul di BusyBox ash, menggunakan perintah Android tiruan dan direktori sementara. Installer disimulasikan dengan fungsi root manager tiruan; sumber root manager asli tidak dijalankan di host.
+Yang diuji dengan BusyBox ash dan perintah Android tiruan:
 
-Yang diperiksa:
+- Syntax shell, metadata, permission, daftar file ZIP, dan ketiadaan service/boot daemon atau loop polling.
+- Patch XML pada layout KernelSU dan Magisk, termasuk `/system/etc/sysconfig` yang tidak boleh menjadi `system/system/...`; hanya baris pengecualian GMS/vending yang hilang, file sumber tetap utuh, baris lain dipertahankan.
+- Installer menolak instalasi KernelSU tanpa metamodule aktif, mendeteksi metamodule mountless (VoidZMount) lewat `module.prop`, dan mengabaikan metamodule yang di-disable.
+- Apply/restore setting dengan merge, read-back, restore `null`, dan deteksi konflik eksternal tanpa overwrite.
+- Apply/restore hanya entri **user** whitelist GMS/GSF/vending, dengan verifikasi ulang daftar; kategori `system`/`system-excidle` tetap utuh dan tidak diubah lewat `sys-whitelist`.
+- `boot-completed.sh` apply sekali, senyap, dan berhenti saat `auto_off` ada.
+- Jurnal konflik uninstall beserta impor ulang saat reinstall, migrasi versi lama, dan snapshot antar-1.3.x.
+- ZIP berisi file eksplisit, dapat direproduksi, dan tidak memuat state atau `.git`.
 
-- Syntax ash semua skrip, termasuk entry point Magisk.
-- Merge timer mempertahankan key ROM/pengguna yang tidak terkait.
-- Snapshot awal tidak tertimpa pada Action berikutnya dan disalin saat upgrade.
-- Restore ke nilai lama, termasuk setting yang awalnya belum ada (`null`).
-- Setting yang diubah pihak lain tidak ditimpa saat apply/restore.
-- Kegagalan menulis setting menyisakan snapshot untuk retry/pemulihan berikutnya.
-- Pengecualian Doze system/user GMS dihapus dan dipulihkan dari snapshot terpisah; perintah system yang tidak didukung dilaporkan.
-- Status membedakan full system/user Doze exemption dengan system-excidle.
-- Mode `gms` menghapus pengecualian runtime system/user GMS tanpa menyentuh timer dan bisa dipulihkan.
-- Key DeviceConfig digabung per key, diverifikasi setelah ditulis, dan dipulihkan atau dibiarkan jika ada konflik.
-- Parameter Android 15 `light_idle_to_initial_flex` disetel bersama key lama `light_pre_idle_to`.
-- XML transformer menghapus hanya tag allowlist GMS yang didukung, mempertahankan entri paket lain, comment, dan XML unrelated.
-- XML overlay installer dibuat dari input fixture dan menyimpan file asal untuk upgrade.
-- Action menonaktifkan dua receiver untuk multi-user dan tidak mengubah receiver yang sejak awal disabled.
-- Action menolak modul disabled; status saja tidak mengubah pengaturan atau membuat snapshot.
-- Instalasi tidak menerapkan profil; ZIP tidak berisi service, hook boot, initrc, preinit, atau system.prop.
-- Installer menolak API di bawah 23 dan instalasi di luar Android booted.
-- ZIP berisi file eksplisit, metadata di root, permission skrip, checksum, serta byte yang dapat direproduksi.
+## Hasil dan batas bukti
 
-## Batas hasil
+- **Diuji lokal:** logika skrip dan simulasi format Android; bukan implementasi SettingsProvider, DeviceIdleController, atau overlay KernelSU sebenarnya.
+- **Belum diuji di perangkat:** pemasangan/reboot/uninstall nyata, apakah overlay benar-benar ter-mount, efek GMS/vending pada Doze, FCM/notifikasi, alarm, sinkronisasi, suspend SoC, drain baterai, temperatur, dan charging.
+- `dumpsys deviceidle` yang kosong di shell menandakan klaim nilai efektif framework tidak dapat diandalkan dari ADB; gunakan output Action di root manager.
+- Tidak ada klaim CPU/RAM nol, charging lebih cepat, suhu turun, atau notifikasi tepat waktu.
 
-Belum ada pengujian pada ponsel Android 15, install lewat root manager nyata, boot/mount overlay Android, pengukuran drain, kecepatan charging, atau ketepatan notifikasi/alarm. Simulasi DeviceConfig menguji mekanisme skrip, bukan perilaku DeviceIdleController sungguhan. Ini bukan bukti kompatibilitas semua ROM/root manager.
+## Reproduksi
 
-Tidak ada build/compile atau workflow CI dalam repository ini. ZIP adalah kompresi sumber teks saja. Tidak ada eksekusi boot, background daemon, runtime log file, scheduler, app tambahan, atau pemantauan layar. Uninstall menjalankan rollback hanya sebagai bagian dari tindakan penghapusan modul oleh pengguna.
+- Overlay: `customize.sh` memindai `/system/etc/sysconfig`, `/system_ext/etc/sysconfig`, `/product/etc/sysconfig`, `/vendor/etc/sysconfig`, dan `/odm/etc/sysconfig`, menyalin file yang cocok ke layout KernelSU (`$MODPATH/product/...`, partisi lain di akar) atau Magisk (`$MODPATH/system/product/...`), lalu menghapus baris target dengan filter tetap. `/system/etc/sysconfig` ditulis ke `$MODPATH/system/etc/sysconfig` pada kedua layout.
+- Whitelist: `cmd deviceidle whitelist -pkg` (user) dengan fallback `dumpsys deviceidle whitelist`; `sys-whitelist` tidak digunakan.
+- Boot: `boot-completed.sh` memanggil `action.sh boot` sekali; `auto_off` mencegah pengulangan setelah restore.

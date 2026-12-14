@@ -1,7 +1,7 @@
 id=VoidDoze
 name=VoidDoze
-version=1.1.0
-versionCode=110
+version=1.3.0
+versionCode=130
 author=ditzz
-description=Aggressive Doze with systemless GMS XML patch and manual reversible Action.
+description=GMS/vending Doze allowlist overlay, boot auto-apply, and reversible KernelSU Action.
 updateJson=https://raw.githubusercontent.com/ditzabcd/VoidDoze/main/module.json

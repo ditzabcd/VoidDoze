@@ -1,31 +1,164 @@
 #!/system/bin/sh
 
-ui_print "- VoidDoze 1.1.0 by ditzz"
-[ "${BOOTMODE:-false}" = true ] || abort "Install from a root manager on booted Android."
-[ "${API:-0}" -ge 23 ] || abort "Android 6.0 (API 23) or newer is required."
+ui_print '- VoidDoze 1.3.0'
+[ "${BOOTMODE:-false}" = true ] || abort 'Install from a root manager on booted Android.'
+[ "${API:-0}" -ge 23 ] || abort 'Android 6.0 (API 23) or newer is required.'
 
-# Preserve the first pre-install snapshot across upgrades. Never source state.
-OLD=/data/adb/modules/VoidDoze
-if [ "$OLD" != "$MODPATH" ] && [ -d "$OLD/state" ]; then
-  mkdir -p "$MODPATH/state" || abort "Cannot prepare the settings backup."
-  cp -R "$OLD/state/." "$MODPATH/state/" || abort "Cannot preserve the settings backup."
+ROOT=${ROOT:-}
+METAMODULE_MARKER=${METAMODULE_MARKER:-/data/adb/metamodule}
+MODULES_ROOT=${MODULES_ROOT:-/data/adb/modules}
+SYSCONFIG_DIRS="system/etc/sysconfig system_ext/etc/sysconfig product/etc/sysconfig vendor/etc/sysconfig odm/etc/sysconfig"
+XML_PATTERNS='allow-in-power-save package="com.google.android.gms"
+allow-in-data-usage-save package="com.google.android.gms"
+allow-unthrottled-location package="com.google.android.gms"
+allow-ignore-location-settings package="com.google.android.gms"
+allow-in-power-save-except-idle package="com.android.vending"'
+
+# KernelSU permits one active metamodule. meta-overlayfs uses a marker file,
+# VoidZMount and other metamodules declare "metamodule=true" in module.prop.
+# Check both without assuming a mount or a marker path.
+metamodule_present() {
+  [ -e "$METAMODULE_MARKER" ] && return 0
+  for PROP in "$MODULES_ROOT"/*/module.prop; do
+    [ -f "$PROP" ] || continue
+    MOD_DIR=${PROP%/module.prop}
+    if [ -f "$MOD_DIR/disable" ] || [ -f "$MOD_DIR/remove" ]; then
+      continue
+    fi
+    grep -Fxq 'metamodule=true' "$PROP" && return 0
+  done
+  grep -q '^voidzmount ' /proc/modules 2>/dev/null && return 0
+  return 1
+}
+
+# KernelSU with meta-overlayfs consumes partition directories at the module
+# root (product/, system_ext/, ...). Magisk consumes system/product/ instead.
+KSU_MODE=0
+if [ "${KSU:-}" = true ] || [ "${KSU_NEXT:-}" = true ] || [ -n "${KSU_VER_CODE:-}" ]; then
+  KSU_MODE=1
 fi
 
-# Build device-specific static overlays during this manual installation.
-XML_ROOT=${XML_ROOT:-/}
-. "$MODPATH/xml.sh"
-prepare_xml_overlay || abort "Cannot prepare GMS XML overlays; installation aborted."
-rm -f "$MODPATH/skip_mount"
-set_perm_recursive "$MODPATH" 0 0 0755 0644
-for SCRIPT in uninstall.sh action.sh; do
-  set_perm "$MODPATH/$SCRIPT" 0 0 0755
+# The XML overlay only mounts when KernelSU has an active metamodule.
+if [ "$KSU_MODE" -eq 1 ] && ! metamodule_present; then
+  abort 'XML overlay needs an active KernelSU metamodule (meta-overlayfs or VoidZMount). Install it, reboot, then install VoidDoze again.'
+fi
+
+OLD=/data/adb/modules/VoidDoze
+RECOVERY_ROOT=/data/adb
+if [ "$OLD" != "$MODPATH" ] && [ -f "$OLD/module.prop" ] &&
+   grep -Fxq 'id=VoidDoze' "$OLD/module.prop"; then
+  OLD_CODE=$(sed -n 's/^versionCode=//p' "$OLD/module.prop")
+  case "$OLD_CODE" in
+    ''|*[!0-9]*) abort 'Cannot identify the installed VoidDoze version; refusing an unsafe upgrade.' ;;
+    *) ;;
+  esac
+  if [ "$OLD_CODE" -lt 120 ] && [ -x "$OLD/action.sh" ]; then
+    ui_print '- Restoring legacy VoidDoze runtime changes before upgrade.'
+    sh "$OLD/action.sh" restore || abort 'Legacy restore failed or found a conflict. Resolve it before upgrading.'
+  elif [ "$OLD_CODE" -lt 120 ]; then
+    abort 'Legacy Action is missing; refusing to discard a possible settings snapshot.'
+  elif [ "$OLD_CODE" -ge 120 ] && [ -d "$OLD/state" ]; then
+    mkdir -p "$MODPATH/state" || abort 'Cannot preserve the current restore snapshot.'
+    cp -R "$OLD/state/." "$MODPATH/state/" || abort 'Cannot preserve the current restore snapshot.'
+  fi
+fi
+
+# A conflicting uninstall preserves its journal outside the module directory.
+# Import one pending journal without replacing any current-version snapshot.
+PENDING_FOUND=
+for PENDING in "$RECOVERY_ROOT"/VoidDoze-restore*; do
+  [ -d "$PENDING" ] || continue
+  [ -z "$PENDING_FOUND" ] || abort 'Multiple pending restore snapshots exist; resolve them before installing.'
+  PENDING_FOUND=$PENDING
 done
+if [ -n "$PENDING_FOUND" ]; then
+  [ -f "$PENDING_FOUND/original" ] || abort 'Pending restore snapshot is incomplete; it was preserved.'
+  mkdir -p "$MODPATH/state" || abort 'Cannot import the pending restore snapshot.'
+  for NAME in original applied whitelist; do
+    if [ -f "$PENDING_FOUND/$NAME" ]; then
+      if [ -f "$MODPATH/state/$NAME" ]; then
+        cmp -s "$MODPATH/state/$NAME" "$PENDING_FOUND/$NAME" ||
+          abort 'Pending and installed restore snapshots differ; both were preserved.'
+      else
+        cp -p "$PENDING_FOUND/$NAME" "$MODPATH/state/$NAME" ||
+          abort 'Cannot import the pending restore snapshot.'
+      fi
+    elif [ -e "$MODPATH/state/$NAME" ]; then
+      abort 'Pending and installed restore snapshots differ; both were preserved.'
+    fi
+  done
+  ui_print '- Preserved an unresolved restore snapshot; use Action to retry restore.'
+fi
+
+# meta-overlayfs only moves content into its ext4 image when the module has a
+# system/ directory. Keep it even when only /product XML matches.
+if [ "$KSU_MODE" -eq 1 ]; then
+  mkdir -p "$MODPATH/system" || abort 'Cannot prepare the module overlay directory.'
+fi
+
+# Copy every sysconfig file that grants GMS power/data/location exemptions into
+# the correct module overlay and drop only those exemption lines. The originals
+# are never modified; disabling or removing the module removes the overlay.
+PATCHED=0
+for DIR in $SYSCONFIG_DIRS; do
+  SRC_DIR="$ROOT/$DIR"
+  [ -d "$SRC_DIR" ] || SRC_DIR="/$DIR"
+  [ -d "$SRC_DIR" ] || continue
+  for SRC in "$SRC_DIR"/*.xml; do
+    [ -f "$SRC" ] || continue
+    MATCH=0
+    while IFS= read -r PATTERN; do
+      [ -n "$PATTERN" ] || continue
+      if grep -Fq "$PATTERN" "$SRC"; then
+        MATCH=1
+        break
+      fi
+    done <<EOF
+$XML_PATTERNS
+EOF
+    [ "$MATCH" -eq 1 ] || continue
+    # /system files live at the same relative path in both layouts because a
+    # module's system/ directory is the /system overlay. Other partitions get a
+    # system/ prefix only for Magisk; meta-overlayfs reads them at the root.
+    case "$DIR" in
+      system/*) DEST="$MODPATH/$DIR/${SRC##*/}" ;;
+      *)
+        if [ "$KSU_MODE" -eq 1 ]; then
+          DEST="$MODPATH/$DIR/${SRC##*/}"
+        else
+          DEST="$MODPATH/system/$DIR/${SRC##*/}"
+        fi
+        ;;
+    esac
+    mkdir -p "${DEST%/*}" || abort 'Cannot create the XML overlay directory.'
+    cp -f "$SRC" "$DEST" || abort 'Cannot copy an XML file into the overlay.'
+    grep -Fv \
+      -e 'allow-in-power-save package="com.google.android.gms"' \
+      -e 'allow-in-data-usage-save package="com.google.android.gms"' \
+      -e 'allow-unthrottled-location package="com.google.android.gms"' \
+      -e 'allow-ignore-location-settings package="com.google.android.gms"' \
+      -e 'allow-in-power-save-except-idle package="com.android.vending"' \
+      "$SRC" > "$DEST.tmp" || abort 'Cannot rewrite the XML overlay file.'
+    [ -s "$DEST.tmp" ] || abort 'Rewritten XML overlay became empty; aborting.'
+    mv -f "$DEST.tmp" "$DEST" || abort 'Cannot finalize the XML overlay file.'
+    PATCHED=$((PATCHED + 1))
+    ui_print "  Patched XML: /$DIR/${SRC##*/}"
+  done
+done
+if [ "$PATCHED" -eq 0 ]; then
+  ui_print '- No matching GMS sysconfig entries found; XML overlay skipped.'
+elif [ "$KSU_MODE" -eq 1 ]; then
+  ui_print '- XML overlays placed at partition roots for meta-overlayfs (active after reboot).'
+else
+  ui_print '- XML overlays placed under system/ for Magisk (active after reboot).'
+fi
+
+set_perm_recursive "$MODPATH" 0 0 0755 0644
+set_perm "$MODPATH/action.sh" 0 0 0755
+set_perm "$MODPATH/uninstall.sh" 0 0 0755
+set_perm "$MODPATH/boot-completed.sh" 0 0 0755
 if [ -d "$MODPATH/state" ]; then
   set_perm_recursive "$MODPATH/state" 0 0 0700 0600
 fi
-ui_print "- Static XML mount + manual Action. No module boot scripts or daemon."
-ui_print "- KernelSU needs system mounting support/metamodule for the XML patch."
-ui_print "- Action disables GMS admin receivers; Find My Device/work profiles may be affected."
-ui_print "- Stock charging and thermal protections are preserved."
-ui_print "- Remove the old YinDoze/GMS Doze module before rebooting."
-ui_print "- Reboot to finish installation, then press Action to apply/check."
+ui_print '- Auto-applies once at boot through boot-completed.sh; no daemon or polling loop.'
+ui_print '- Tap Action to verify, re-apply, or restore runtime changes.'
