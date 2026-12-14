@@ -2,7 +2,7 @@
 
 VoidDoze adalah modul KernelSU Next untuk membuat **Google Play services dan Play Store ikut dioptimalkan Doze** dengan menghapus pengecualian allowlist lewat overlay XML, lalu menerapkan satu timer light-idle yang diverifikasi. Semua perubahan runtime diterapkan **sekali saat boot** oleh `boot-completed.sh` (skrip satu kali, bukan daemon), dan tombol **Action** tersedia untuk verifikasi, apply ulang, atau restore.
 
-**Batas klaim:** modul tidak memaksa deep Doze atau suspend SoC, dan belum ada pengukuran terkontrol pada perangkat. Notifikasi/FCM dapat tertunda—ini konsekuensi yang diterima. Overlay XML menyalin file sysconfig ROM saat instalasi, jadi modul ini **spesifik ROM**; pasang ulang setelah update ROM. Deep Doze tetap ditentukan Android, sensor gerak, charging, alarm, dan kebijakan vendor.
+**Batas klaim:** allowlist GMS/vending dan timer `light_after_inactive_to` sudah diverifikasi read-only pada perangkat uji, tetapi modul tidak memaksa deep Doze atau suspend SoC dan belum ada pengukuran deep-sleep terkontrol. Notifikasi/FCM dapat tertunda—ini konsekuensi yang diterima. Overlay XML menyalin file sysconfig/permissions ROM saat instalasi, jadi modul ini **spesifik ROM**; pasang ulang setelah update ROM. Deep Doze tetap ditentukan Android, sensor gerak, charging, alarm, dan kebijakan vendor.
 
 ## Yang diubah pada 1.3.0
 
@@ -24,7 +24,7 @@ VoidDoze adalah modul KernelSU Next untuk membuat **Google Play services dan Pla
 
 ## Instalasi
 
-1. Bila memakai KernelSU Next dan belum punya metamodule: pasang `meta-overlayfs`, lalu **reboot**.
+1. Bila memakai KernelSU Next dan belum punya metamodule: pasang `meta-overlayfs` atau `VoidZMount`, lalu **reboot**.
 2. Pasang `VoidDoze-v1.3.0.zip` dari **KernelSU Next → Modules → Install from storage**.
 3. **Reboot** agar overlay XML berlaku dan `boot-completed.sh` menjalankan apply otomatis.
 4. Verifikasi (opsional, butuh root/ADB):
@@ -34,7 +34,9 @@ su -c 'cmd deviceidle whitelist' | grep -E 'com.google.android.gms|com.android.v
 su -c 'settings get global device_idle_constants'
 ```
 
-Setelah reboot, baris allowlist GMS/vending seharusnya tidak muncul lagi (termasuk kategori `system`/`system-excidle`), dan `light_after_inactive_to` bernilai `10000`.
+Setelah reboot, baris allowlist GMS/vending tidak boleh muncul lagi (termasuk kategori `system`/`system-excidle`), dan `light_after_inactive_to` bernilai `10000`. Pada perangkat uji, hasil ini sudah terverifikasi lewat ADB.
+
+Saat upgrade di tempat, `customize.sh` mempertahankan overlay yang sudah ada meskipun file yang terlihat di `/product` sudah dipatch oleh modul lama. Tanpa ini, reinstall bisa menghapus patch `/product` secara tidak sengaja.
 
 ## Pemakaian
 
@@ -43,6 +45,34 @@ Setelah reboot, baris allowlist GMS/vending seharusnya tidak muncul lagi (termas
 - **Status:** `action.sh status` untuk laporan sebelum/sesudah, kategori whitelist, dump framework, dan diagnostik kernel.
 
 Restore dari Action **tidak menghapus overlay XML**; overlay hanya hilang saat modul dinonaktifkan atau di-uninstall. Untuk mengembalikan pengecualian GMS sepenuhnya, nonaktifkan/lepas modul lalu reboot.
+
+## Status verifikasi perangkat
+
+Perangkat uji: Infinix X6886, Android 15 (SDK 35), build `X6886-15.1.2.145SP10(OP001PF001AZ)`, KernelSU dengan metamodule mountless `VoidZMount`.
+
+Hasil setelah install dan reboot, dibaca read-only lewat ADB:
+
+```text
+sys.boot_completed = 1
+settings get global device_idle_constants
+  light_after_inactive_to=10000
+
+cmd deviceidle whitelist
+  tidak ada com.google.android.gms
+  tidak ada com.android.vending
+
+cmd deviceidle sys-whitelist
+  tidak ada com.google.android.gms
+  tidak ada com.android.vending
+
+/product/etc/sysconfig/google.xml
+  6162 bytes, baris allowlist GMS/vending hilang
+
+/system/etc/permissions/platform.xml
+  27403 bytes, allow-in-idle-user-app vending hilang
+```
+
+Saat pengecekan, status light/deep idle masih `ACTIVE` karena perangkat sedang aktif/terhubung. Itu bukan kegagalan; deep Doze hanya relevan saat layar mati, tidak ngecas, dan tidak ada aktivitas. Efek deep sleep, FCM, dan konsumsi baterai belum diukur terkontrol.
 
 ## Batas dan risiko
 
@@ -59,7 +89,7 @@ python3 tests/check.py
 git diff --check
 ```
 
-Tes menjalankan skrip lewat BusyBox ash dengan perintah Android tiruan: patch XML pada layout KernelSU dan Magisk, apply/restore setting, user whitelist, boot hook dan `auto_off`, konflik eksternal, jurnal uninstall/reinstall, migrasi versi lama, metadata, permission, dan ZIP reproducible. Simulasi ini bukan bukti perilaku pada X6886/XOS 15.1.2.145. Lihat [laporan audit dan validasi](docs/VALIDATION.md).
+Tes menjalankan skrip lewat BusyBox ash dengan perintah Android tiruan: patch XML pada layout KernelSU dan Magisk, upgrade di tempat, apply/restore setting, user whitelist, boot hook dan `auto_off`, konflik eksternal, jurnal uninstall/reinstall, migrasi versi lama, metadata, permission, dan ZIP reproducible. Hasil allowlist dan timer juga sudah diverifikasi read-only pada X6886/XOS 15.1.2.145; deep Doze, FCM, dan drain baterai tidak diuji. Lihat [laporan audit dan validasi](docs/VALIDATION.md).
 
 ## Referensi
 

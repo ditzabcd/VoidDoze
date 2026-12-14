@@ -41,6 +41,7 @@ Yang diuji dengan BusyBox ash dan perintah Android tiruan:
 - Installer menolak instalasi KernelSU tanpa metamodule aktif, mendeteksi metamodule mountless (VoidZMount) lewat `module.prop`, dan mengabaikan metamodule yang di-disable.
 - Apply/restore setting dengan merge, read-back, restore `null`, dan deteksi konflik eksternal tanpa overwrite.
 - Apply/restore hanya entri **user** whitelist GMS/GSF/vending, dengan verifikasi ulang daftar; kategori `system`/`system-excidle` tetap utuh dan tidak diubah lewat `sys-whitelist`.
+- Upgrade di tempat mempertahankan overlay yang sudah aktif meskipun file yang terlihat sudah terpatch.
 - `boot-completed.sh` apply sekali, senyap, dan berhenti saat `auto_off` ada.
 - Jurnal konflik uninstall beserta impor ulang saat reinstall, migrasi versi lama, dan snapshot antar-1.3.x.
 - ZIP berisi file eksplisit, dapat direproduksi, dan tidak memuat state atau `.git`.
@@ -48,7 +49,8 @@ Yang diuji dengan BusyBox ash dan perintah Android tiruan:
 ## Hasil dan batas bukti
 
 - **Diuji lokal:** logika skrip dan simulasi format Android; bukan implementasi SettingsProvider, DeviceIdleController, atau overlay KernelSU sebenarnya.
-- **Belum diuji di perangkat:** pemasangan/reboot/uninstall nyata, apakah overlay benar-benar ter-mount, efek GMS/vending pada Doze, FCM/notifikasi, alarm, sinkronisasi, suspend SoC, drain baterai, temperatur, dan charging.
+- **Diuji read-only di perangkat:** install, reboot, dan overlay nyata dengan VoidZMount. `settings` menunjukkan `light_after_inactive_to=10000`; `cmd deviceidle whitelist` dan `sys-whitelist` tidak lagi memuat GMS/vending; file `/product/etc/sysconfig/google.xml` dan `/system/etc/permissions/platform.xml` terbaca dalam versi terpatch.
+- **Belum diuji di perangkat:** efek GMS/vending pada deep Doze, FCM/notifikasi, alarm, sinkronisasi, suspend SoC, drain baterai, temperatur, dan charging.
 - `dumpsys deviceidle` yang kosong di shell menandakan klaim nilai efektif framework tidak dapat diandalkan dari ADB; gunakan output Action di root manager.
 - Tidak ada klaim CPU/RAM nol, charging lebih cepat, suhu turun, atau notifikasi tepat waktu.
 
