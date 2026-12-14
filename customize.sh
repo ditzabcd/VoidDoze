@@ -44,7 +44,7 @@ if [ "$KSU_MODE" -eq 1 ] && ! metamodule_present; then
   abort 'XML overlay needs an active KernelSU metamodule (meta-overlayfs or VoidZMount). Install it, reboot, then install VoidDoze again.'
 fi
 
-OLD=/data/adb/modules/VoidDoze
+OLD=${OLD_MODULE:-/data/adb/modules/VoidDoze}
 RECOVERY_ROOT=/data/adb
 if [ "$OLD" != "$MODPATH" ] && [ -f "$OLD/module.prop" ] &&
    grep -Fxq 'id=VoidDoze' "$OLD/module.prop"; then
@@ -118,7 +118,20 @@ for DIR in $SYSCONFIG_DIRS; do
     done <<EOF
 $XML_PATTERNS
 EOF
-    [ "$MATCH" -eq 1 ] || continue
+    # During an in-place upgrade the active metamodule may already expose the
+    # patched file at SRC, so its exemption lines are gone. If the previous
+    # module has an overlay at this path, keep copying the visible file (and
+    # filter again) instead of dropping the patch on reinstall.
+    REL="/$DIR/${SRC##*/}"
+    if [ "$MATCH" -eq 0 ] && [ "$OLD" != "$MODPATH" ]; then
+      for OLD_SRC in "$OLD$REL" "$OLD/system$REL"; do
+        if [ -f "$OLD_SRC" ]; then
+          MATCH=2
+          break
+        fi
+      done
+    fi
+    [ "$MATCH" -eq 0 ] && continue
     # /system files live at the same relative path in both layouts because a
     # module's system/ directory is the /system overlay. Other partitions get a
     # system/ prefix only for Magisk; meta-overlayfs reads them at the root.

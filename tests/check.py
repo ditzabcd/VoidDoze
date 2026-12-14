@@ -284,6 +284,39 @@ BOOTMODE=true
         shutil.rmtree(module / "product")
         shutil.rmtree(module / "system")
 
+        # In-place upgrade: the active module already exposes patched files, so
+        # the visible source no longer contains target lines. The new install
+        # must preserve those overlays instead of dropping them.
+        upgrade_module = base / "upgrade-module"
+        upgrade_module.mkdir()
+        for script in ROOT.glob("*.sh"):
+            shutil.copy2(script, upgrade_module / script.name)
+        old_module = base / "old-VoidDoze"
+        old_module.mkdir()
+        (old_module / "module.prop").write_text("id=VoidDoze\nversionCode=130\n")
+        (old_module / "product/etc/sysconfig").mkdir(parents=True)
+        (old_module / "system/etc/permissions").mkdir(parents=True)
+        (old_module / "product/etc/sysconfig/google.xml").write_text("patched\n")
+        (old_module / "system/etc/permissions/platform.xml").write_text("patched\n")
+        targets = ('com.google.android.gms', 'com.android.vending')
+        patched_google = "\n".join(
+            line for line in GOOGLE_XML.splitlines()
+            if not any(target in line for target in targets)) + "\n"
+        patched_platform = "\n".join(
+            line for line in PLATFORM_XML.splitlines()
+            if 'allow-in-idle-user-app package="com.android.vending"' not in line) + "\n"
+        (rootfs / "product/etc/sysconfig/google.xml").write_text(patched_google)
+        (rootfs / "system/etc/permissions/platform.xml").write_text(patched_platform)
+        result = install(upgrade_module, {"OLD_MODULE": str(old_module)})
+        assert result.returncode == 0, result.stdout + result.stderr
+        upgraded_google = upgrade_module / "product/etc/sysconfig/google.xml"
+        upgraded_platform = upgrade_module / "system/etc/permissions/platform.xml"
+        assert upgraded_google.is_file() and upgraded_platform.is_file()
+        assert not any(target in upgraded_google.read_text() for target in targets)
+        assert "allow-in-idle-user-app package=\"com.android.vending\"" not in upgraded_platform.read_text()
+        (rootfs / "product/etc/sysconfig/google.xml").write_text(GOOGLE_XML)
+        (rootfs / "system/etc/permissions/platform.xml").write_text(PLATFORM_XML)
+
         # A mountless metamodule (VoidZMount) declares metamodule=true instead
         # of creating /data/adb/metamodule, so marker-only detection is wrong.
         vzm = modules_root / "voidzmount"
@@ -494,7 +527,7 @@ BOOTMODE=true
             f'#!/system/bin/sh\n[ "$1" = restore ] || exit 2\nprintf restored > "{marker_path}"\n')
         (legacy / "action.sh").chmod(0o755)
         customize = (module / "customize.sh").read_text().replace(
-            "OLD=/data/adb/modules/VoidDoze", f"OLD='{legacy}'")
+            "OLD=${OLD_MODULE:-/data/adb/modules/VoidDoze}", f"OLD='{legacy}'")
         (module / "customize.sh").write_text(customize)
         result = install(module)
         assert result.returncode == 0, result.stdout + result.stderr
