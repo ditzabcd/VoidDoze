@@ -6,10 +6,11 @@ VoidDoze adalah modul KernelSU Next untuk membuat **Google Play services dan Pla
 
 ## Yang diubah pada 1.3.0
 
-- **Overlay XML:** menyalin `/product/etc/sysconfig/google.xml` (dan file sysconfig lain yang cocok) ke overlay modul, lalu menghapus hanya baris pengecualian:
+- **Overlay XML:** menyalin `/product/etc/sysconfig/google.xml`, `/system/etc/permissions/platform.xml`, dan file sysconfig/permissions lain yang cocok ke overlay modul, lalu menghapus hanya baris pengecualian:
   - `allow-in-power-save`, `allow-in-data-usage-save`, `allow-unthrottled-location`, dan `allow-ignore-location-settings` untuk `com.google.android.gms`;
-  - `allow-in-power-save-except-idle` untuk `com.android.vending`.
-  - KernelSU memakai direktori partisi di akar modul (`product/`, `system_ext/`, `vendor/`, `odm/`) yang dibaca `meta-overlayfs` dan `VoidZMount`; Magisk memakai `system/product/` dan setara. File `/system/etc/sysconfig` tetap di `system/etc/sysconfig` pada kedua layout (bukan `system/system/...`). Installer membuat `system/` agar metamodule partisi tetap memindai/meng-inject `/system`.
+  - `allow-in-power-save-except-idle` dan `allow-in-idle-user-app` untuk `com.android.vending`.
+  - Tag `allow-in-idle-user-app` vending ditemukan di `/system/etc/permissions/platform.xml` ROM ini dan tetap membuat vending masuk whitelist penuh bila tidak dihapus.
+  - KernelSU memakai direktori partisi di akar modul (`product/`, `system_ext/`, `vendor/`, `odm/`) yang dibaca `meta-overlayfs` dan `VoidZMount`; Magisk memakai `system/product/` dan setara. File `/system/etc/sysconfig` dan `/system/etc/permissions` tetap di `system/etc/...` pada kedua layout (bukan `system/system/...`). Installer membuat `system/` agar metamodule partisi tetap memindai/meng-inject `/system`.
 - **User whitelist runtime:** saat apply, hanya entri **user** `com.google.android.gms`, `com.google.android.gsf`, dan `com.android.vending` yang dihapus lewat `cmd deviceidle whitelist -pkg` dan dicatat untuk restore. Entri `system`/`system-excidle` berasal dari XML ROM dan baru hilang setelah reboot lewat overlay; modul tidak memakai `sys-whitelist` agar tidak mengubah daftar sistem secara persisten.
 - **Timer tunggal:** `Settings.Global device_idle_constants` key `light_after_inactive_to=10000`, ditulis dengan merge dan diverifikasi read-back.
 - **Auto-apply sekali saat boot:** `boot-completed.sh` menjalankan apply lalu keluar. Tidak ada daemon, polling, service, atau logger.

@@ -7,10 +7,11 @@ Version 1.0.0 historically included a one-shot boot service, removed in 1.0.1.
 
 ## 1.3.0
 
-- Copy matching sysconfig XML files into a module overlay and remove only the GMS
-  `allow-in-power-save`, `allow-in-data-usage-save`, `allow-unthrottled-location`,
-  and `allow-ignore-location-settings` entries plus vending's
-  `allow-in-power-save-except-idle` entry; originals are never modified.
+- Copy matching sysconfig and permissions XML files into a module overlay and
+  remove only the GMS `allow-in-power-save`, `allow-in-data-usage-save`,
+  `allow-unthrottled-location`, and `allow-ignore-location-settings` entries plus
+  vending's `allow-in-power-save-except-idle` and `allow-in-idle-user-app`
+  entries; originals are never modified.
 - Write KernelSU overlays at partition roots (`product/`, `system_ext/`, `vendor/`,
   `odm/`) because meta-overlayfs reads those, while Magisk uses
   `system/product/` and equivalents. `/system/etc/sysconfig` stays at

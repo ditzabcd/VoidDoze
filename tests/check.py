@@ -105,6 +105,13 @@ GOOGLE_XML = '''<?xml version="1.0" encoding="utf-8"?>
 </config>
 '''
 
+PLATFORM_XML = '''<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <allow-in-power-save package="com.example.keep" />
+    <allow-in-idle-user-app package="com.android.vending" />
+</permissions>
+'''
+
 
 def main():
     if not Path(BUSYBOX).is_file():
@@ -131,6 +138,8 @@ def main():
         (rootfs / "product/etc/sysconfig/google.xml").write_text(GOOGLE_XML)
         (rootfs / "system/etc/sysconfig").mkdir(parents=True)
         (rootfs / "system/etc/sysconfig/system-google.xml").write_text(GOOGLE_XML)
+        (rootfs / "system/etc/permissions").mkdir(parents=True)
+        (rootfs / "system/etc/permissions/platform.xml").write_text(PLATFORM_XML)
         marker = base / "metamodule"
         marker.touch()
         modules_root = base / "modules"
@@ -265,8 +274,13 @@ BOOTMODE=true
         system_overlay = module / "system/etc/sysconfig/system-google.xml"
         assert system_overlay.is_file()
         assert "allow-in-power-save package=\"com.google.android.gms\"" not in system_overlay.read_text()
+        permissions_overlay = module / "system/etc/permissions/platform.xml"
+        assert permissions_overlay.is_file()
+        assert "allow-in-idle-user-app package=\"com.android.vending\"" not in permissions_overlay.read_text()
+        assert "allow-in-power-save package=\"com.example.keep\"" in permissions_overlay.read_text()
         assert (rootfs / "product/etc/sysconfig/google.xml").read_text() == GOOGLE_XML
         assert (rootfs / "system/etc/sysconfig/system-google.xml").read_text() == GOOGLE_XML
+        assert (rootfs / "system/etc/permissions/platform.xml").read_text() == PLATFORM_XML
         shutil.rmtree(module / "product")
         shutil.rmtree(module / "system")
 
@@ -302,6 +316,9 @@ BOOTMODE=true
         assert not (magisk_module / "product").exists()
         assert not (magisk_module / "system/system").exists()
         assert (magisk_module / "system/etc/sysconfig/system-google.xml").is_file()
+        assert (magisk_module / "system/etc/permissions/platform.xml").is_file()
+        assert "allow-in-idle-user-app package=\"com.android.vending\"" not in (
+            magisk_module / "system/etc/permissions/platform.xml").read_text()
         assert "allow-in-power-save package=\"com.google.android.gms\"" not in magisk_overlay.read_text()
         assert "allow-in-power-save-except-idle package=\"com.android.vending\"" not in magisk_overlay.read_text()
 

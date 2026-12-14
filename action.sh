@@ -222,7 +222,7 @@ overlay_present() {
        [ -d "$BASE/system/vendor" ] || [ -d "$BASE/system/odm" ]; then
       return 0
     fi
-    for XML in "$BASE"/system/etc/sysconfig/*.xml; do
+    for XML in "$BASE"/system/etc/sysconfig/*.xml "$BASE"/system/etc/permissions/*.xml; do
       [ -f "$XML" ] && return 0
     done
   done

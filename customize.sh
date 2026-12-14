@@ -7,12 +7,13 @@ ui_print '- VoidDoze 1.3.0'
 ROOT=${ROOT:-}
 METAMODULE_MARKER=${METAMODULE_MARKER:-/data/adb/metamodule}
 MODULES_ROOT=${MODULES_ROOT:-/data/adb/modules}
-SYSCONFIG_DIRS="system/etc/sysconfig system_ext/etc/sysconfig product/etc/sysconfig vendor/etc/sysconfig odm/etc/sysconfig"
+SYSCONFIG_DIRS="system/etc/sysconfig system_ext/etc/sysconfig product/etc/sysconfig vendor/etc/sysconfig odm/etc/sysconfig system/etc/permissions system_ext/etc/permissions product/etc/permissions vendor/etc/permissions odm/etc/permissions"
 XML_PATTERNS='allow-in-power-save package="com.google.android.gms"
 allow-in-data-usage-save package="com.google.android.gms"
 allow-unthrottled-location package="com.google.android.gms"
 allow-ignore-location-settings package="com.google.android.gms"
-allow-in-power-save-except-idle package="com.android.vending"'
+allow-in-power-save-except-idle package="com.android.vending"
+allow-in-idle-user-app package="com.android.vending"'
 
 # KernelSU permits one active metamodule. meta-overlayfs uses a marker file,
 # VoidZMount and other metamodules declare "metamodule=true" in module.prop.
@@ -96,9 +97,10 @@ if [ "$KSU_MODE" -eq 1 ]; then
   mkdir -p "$MODPATH/system" || abort 'Cannot prepare the module overlay directory.'
 fi
 
-# Copy every sysconfig file that grants GMS power/data/location exemptions into
-# the correct module overlay and drop only those exemption lines. The originals
-# are never modified; disabling or removing the module removes the overlay.
+# Copy every sysconfig or permissions XML that grants GMS/vending power, data,
+# location, or idle exemptions into the correct module overlay and drop only
+# those exemption lines. The originals are never modified; disabling or
+# removing the module removes the overlay.
 PATCHED=0
 for DIR in $SYSCONFIG_DIRS; do
   SRC_DIR="$ROOT/$DIR"
@@ -138,6 +140,7 @@ EOF
       -e 'allow-unthrottled-location package="com.google.android.gms"' \
       -e 'allow-ignore-location-settings package="com.google.android.gms"' \
       -e 'allow-in-power-save-except-idle package="com.android.vending"' \
+      -e 'allow-in-idle-user-app package="com.android.vending"' \
       "$SRC" > "$DEST.tmp" || abort 'Cannot rewrite the XML overlay file.'
     [ -s "$DEST.tmp" ] || abort 'Rewritten XML overlay became empty; aborting.'
     mv -f "$DEST.tmp" "$DEST" || abort 'Cannot finalize the XML overlay file.'
@@ -146,9 +149,9 @@ EOF
   done
 done
 if [ "$PATCHED" -eq 0 ]; then
-  ui_print '- No matching GMS sysconfig entries found; XML overlay skipped.'
+  ui_print '- No matching GMS/vending sysconfig or permissions entries found; XML overlay skipped.'
 elif [ "$KSU_MODE" -eq 1 ]; then
-  ui_print '- XML overlays placed at partition roots for meta-overlayfs (active after reboot).'
+  ui_print '- XML overlays placed at partition roots for active metamodules (active after reboot).'
 else
   ui_print '- XML overlays placed under system/ for Magisk (active after reboot).'
 fi
