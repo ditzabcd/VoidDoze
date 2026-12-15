@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-ui_print '- VoidDoze 1.3.0'
+ui_print '- VoidDoze 1.4.0'
 [ "${BOOTMODE:-false}" = true ] || abort 'Install from a root manager on booted Android.'
 [ "${API:-0}" -ge 23 ] || abort 'Android 6.0 (API 23) or newer is required.'
 
@@ -45,51 +45,6 @@ if [ "$KSU_MODE" -eq 1 ] && ! metamodule_present; then
 fi
 
 OLD=${OLD_MODULE:-/data/adb/modules/VoidDoze}
-RECOVERY_ROOT=/data/adb
-if [ "$OLD" != "$MODPATH" ] && [ -f "$OLD/module.prop" ] &&
-   grep -Fxq 'id=VoidDoze' "$OLD/module.prop"; then
-  OLD_CODE=$(sed -n 's/^versionCode=//p' "$OLD/module.prop")
-  case "$OLD_CODE" in
-    ''|*[!0-9]*) abort 'Cannot identify the installed VoidDoze version; refusing an unsafe upgrade.' ;;
-    *) ;;
-  esac
-  if [ "$OLD_CODE" -lt 120 ] && [ -x "$OLD/action.sh" ]; then
-    ui_print '- Restoring legacy VoidDoze runtime changes before upgrade.'
-    sh "$OLD/action.sh" restore || abort 'Legacy restore failed or found a conflict. Resolve it before upgrading.'
-  elif [ "$OLD_CODE" -lt 120 ]; then
-    abort 'Legacy Action is missing; refusing to discard a possible settings snapshot.'
-  elif [ "$OLD_CODE" -ge 120 ] && [ -d "$OLD/state" ]; then
-    mkdir -p "$MODPATH/state" || abort 'Cannot preserve the current restore snapshot.'
-    cp -R "$OLD/state/." "$MODPATH/state/" || abort 'Cannot preserve the current restore snapshot.'
-  fi
-fi
-
-# A conflicting uninstall preserves its journal outside the module directory.
-# Import one pending journal without replacing any current-version snapshot.
-PENDING_FOUND=
-for PENDING in "$RECOVERY_ROOT"/VoidDoze-restore*; do
-  [ -d "$PENDING" ] || continue
-  [ -z "$PENDING_FOUND" ] || abort 'Multiple pending restore snapshots exist; resolve them before installing.'
-  PENDING_FOUND=$PENDING
-done
-if [ -n "$PENDING_FOUND" ]; then
-  [ -f "$PENDING_FOUND/original" ] || abort 'Pending restore snapshot is incomplete; it was preserved.'
-  mkdir -p "$MODPATH/state" || abort 'Cannot import the pending restore snapshot.'
-  for NAME in original applied whitelist; do
-    if [ -f "$PENDING_FOUND/$NAME" ]; then
-      if [ -f "$MODPATH/state/$NAME" ]; then
-        cmp -s "$MODPATH/state/$NAME" "$PENDING_FOUND/$NAME" ||
-          abort 'Pending and installed restore snapshots differ; both were preserved.'
-      else
-        cp -p "$PENDING_FOUND/$NAME" "$MODPATH/state/$NAME" ||
-          abort 'Cannot import the pending restore snapshot.'
-      fi
-    elif [ -e "$MODPATH/state/$NAME" ]; then
-      abort 'Pending and installed restore snapshots differ; both were preserved.'
-    fi
-  done
-  ui_print '- Preserved an unresolved restore snapshot; use Action to retry restore.'
-fi
 
 # meta-overlayfs only moves content into its ext4 image when the module has a
 # system/ directory. Keep it even when only /product XML matches.
@@ -170,11 +125,6 @@ else
 fi
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
-set_perm "$MODPATH/action.sh" 0 0 0755
-set_perm "$MODPATH/uninstall.sh" 0 0 0755
 set_perm "$MODPATH/boot-completed.sh" 0 0 0755
-if [ -d "$MODPATH/state" ]; then
-  set_perm_recursive "$MODPATH/state" 0 0 0700 0600
-fi
-ui_print '- Auto-applies once at boot through boot-completed.sh; no daemon or polling loop.'
-ui_print '- Tap Action to verify, re-apply, or restore runtime changes.'
+ui_print '- Applies once after boot: light_after_inactive_to=10000, inactive_to=20000, user allowlist removed.'
+ui_print '- No Action, no restore, no daemon, no polling loop, no state files.'

@@ -1,9 +1,25 @@
 # Changelog
 
-Version 1.3.0 is the current project version. It adds a GMS/vending Doze
-allowlist overlay, one-shot boot auto-apply, and keeps Action for verification
-and restore. Version 1.2.0 reduced the profile to one verified idle setting.
-Version 1.0.0 historically included a one-shot boot service, removed in 1.0.1.
+Version 1.4.0 is the current project version: a deliberately minimal module
+with no Action, no restore, and a silent one-shot boot apply.
+
+## 1.4.0
+
+- Remove `action.sh` and `uninstall.sh`; there is no Action button, status
+  report, restore path, snapshot, journal, `auto_off` marker, or state directory.
+- Apply silently once at boot from `boot-completed.sh`, with all output
+  discarded and no daemon, service, polling loop, or logger.
+- Set both idle timers in `Settings.Global device_idle_constants`:
+  `light_after_inactive_to=10000` and `inactive_to=20000`. Existing unrelated
+  keys are preserved; a second boot writes nothing.
+- Keep the GMS/vending XML overlay and the runtime removal of user allowlist
+  entries only. ROM `system`/`system-excidle` entries still disappear after
+  reboot through the overlay.
+- Keep in-place upgrade preservation of already-patched XML overlays.
+- Uninstall removes the overlay but intentionally leaves the timer setting in
+  place; the README documents `settings delete global device_idle_constants`.
+- Tests rewritten for the boot-only flow and packaging without the removed
+  scripts.
 
 ## 1.3.0
 
@@ -58,22 +74,3 @@ Version 1.0.0 historically included a one-shot boot service, removed in 1.0.1.
 - Document which parts follow Universal GMS Doze and which changes are deliberately omitted for manual, lightweight operation.
 - Clarify that the aggressive idle-entry timers are global Android settings and affect other apps too.
 - Add a manual `action.sh gms` option to remove only the full system GMS idle exemption.
-
-## 1.0.1
-
-- Remove service.sh and all automatic boot execution; apply and check only when Action is pressed.
-- Remove the separate voiddoze.sh entry point; action.sh also supports manual status and restore.
-- Avoid rewriting idle settings that already match the profile.
-- Allow retry after a failed write when settings still match the original snapshot.
-- Preserve existing backups and settings when upgrading from 1.0.0.
-
-## 1.0.0
-
-- Rename the module and repository to VoidDoze; author: ditzz.
-- Replace system XML overlays with a script-only, single profile.
-- Enter light idle after 30 seconds and shorten two deep-idle entry waits to 60 seconds each, subject to Android's normal idle conditions.
-- Preserve other idle constants, alarm margins, maintenance windows and thermal/charging controls.
-- Remove a full system GMS exemption only when supported; respect explicit user exemptions.
-- Save original settings, preserve backups on upgrades, and provide conditional rollback.
-- Remove cross-module edits, component disabling, standby-bucket forcing, OOM changes and unrelated uninstall resets.
-- Add root-manager ZIP packaging, status commands, documentation and MIT license.

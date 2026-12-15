@@ -1,7 +1,7 @@
 id=VoidDoze
 name=VoidDoze
-version=1.3.0
-versionCode=130
+version=1.4.0
+versionCode=140
 author=ditzz
-description=GMS/vending Doze allowlist overlay, boot auto-apply, and reversible KernelSU Action.
+description=GMS/vending Doze allowlist overlay plus silent one-shot boot timers: 10s light idle, 20s deep idle. No Action, no restore, no daemon.
 updateJson=https://raw.githubusercontent.com/ditzabcd/VoidDoze/main/module.json
