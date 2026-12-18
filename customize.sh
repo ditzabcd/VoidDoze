@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-ui_print '- VoidDoze 1.4.2'
+ui_print '- VoidDoze 1.4.3'
 [ "${BOOTMODE:-false}" = true ] || abort 'Install from a root manager on booted Android.'
 [ "${API:-0}" -ge 23 ] || abort 'Android 6.0 (API 23) or newer is required.'
 
@@ -156,6 +156,7 @@ for DIR in $DOZE_JSON_DIRS; do
       {
         lines[NR] = $0
         trimmed = $0
+        sub(/\r$/, "", trimmed)
         sub(/^[ \t]+/, "", trimmed)
         sub(/[ \t]+$/, "", trimmed)
         if (trimmed == "\"com.google.android.gms\"," ||
@@ -172,9 +173,10 @@ for DIR in $DOZE_JSON_DIRS; do
           if (skip[i]) continue
           line = lines[i]
           j = i + 1
-          while (j <= NR && (skip[j] || lines[j] ~ /^[ \t]*$/)) j++
-          if (j <= NR && lines[j] ~ /^[ \t]*\]/ && line ~ /,[ \t]*$/) {
-            sub(/,[ \t]*$/, "", line)
+          while (j <= NR && (skip[j] || lines[j] ~ /^[ \t]*\r?$/)) j++
+          if (j <= NR && lines[j] ~ /^[ \t]*\]/ && line ~ /,[ \t]*\r?$/) {
+            if (line ~ /,[ \t]*\r$/) sub(/,[ \t]*\r$/, "\r", line)
+            else sub(/,[ \t]*$/, "", line)
           }
           print line
         }

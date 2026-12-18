@@ -366,6 +366,20 @@ BOOTMODE=true
                                   "MODULES_ROOT": str(empty_root)})
         assert result.returncode != 0 and "metamodule" in result.stdout
 
+        # XOS 16 doze.json uses CRLF; the filter must remove entries and keep
+        # the resulting file valid JSON.
+        (rootfs / doze_rel).write_bytes(DOZE_JSON.replace("\n", "\r\n").encode())
+        result = install(module)
+        assert result.returncode == 0, result.stdout + result.stderr
+        crlf_overlay = module / doze_rel
+        crlf_data = json.loads(crlf_overlay.read_bytes())
+        assert crlf_data["allow-in-idle-user-app"] == [
+            "com.example.keep", "com.transsion.keep"]
+        assert b"\r\n" in crlf_overlay.read_bytes()
+        assert (rootfs / doze_rel).read_bytes() == DOZE_JSON.replace(
+            "\n", "\r\n").encode()
+        (rootfs / doze_rel).write_text(DOZE_JSON)
+
         # Optionally exercise the installer on XML pulled read-only from a ROM.
         if len(sys.argv) > 1:
             actual = Path(sys.argv[1]).read_text()
@@ -386,11 +400,11 @@ BOOTMODE=true
             assert [element(node) for node in patched] == expected
             assert (rootfs / "product/etc/sysconfig/google.xml").read_text() == actual
             if len(sys.argv) > 2:
-                actual_doze = Path(sys.argv[2]).read_text()
-                (rootfs / doze_rel).write_text(actual_doze)
+                actual_doze = Path(sys.argv[2]).read_bytes()
+                (rootfs / doze_rel).write_bytes(actual_doze)
                 result = install(module)
                 assert result.returncode == 0, result.stdout + result.stderr
-                patched_doze = json.loads((module / doze_rel).read_text())
+                patched_doze = json.loads((module / doze_rel).read_bytes())
                 original_doze = json.loads(actual_doze)
                 blocked = {"com.google.android.gms", "com.google.android.gsf",
                            "com.android.vending"}
@@ -400,7 +414,8 @@ BOOTMODE=true
                         assert patched_doze[key] == expected_list
                     else:
                         assert patched_doze[key] == value
-                assert (rootfs / doze_rel).read_text() == actual_doze
+                assert b"\r\n" in (module / doze_rel).read_bytes()
+                assert (rootfs / doze_rel).read_bytes() == actual_doze
 
         # Boot makes no package, charging, CPU, kernel, or device_config writes.
         reset("light_after_inactive_to=20000")
@@ -431,7 +446,7 @@ BOOTMODE=true
     assert archive.read_bytes() == first, "Packaging must be reproducible"
     prop = (ROOT / "module.prop").read_text()
     metadata = json.loads((ROOT / "module.json").read_text())
-    assert "version=1.4.2" in prop and "versionCode=142" in prop
+    assert "version=1.4.3" in prop and "versionCode=143" in prop
     assert archive.name in metadata["zipUrl"]
     print("PASS: XML overlay, silent boot timers, user allowlist, installer layouts, packaging.")
 

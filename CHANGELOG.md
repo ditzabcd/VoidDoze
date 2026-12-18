@@ -1,8 +1,17 @@
 # Changelog
 
-Version 1.4.2 is the current project version: a deliberately minimal module
+Version 1.4.3 is the current project version: a deliberately minimal module
 with no Action, no restore, and a silent one-shot boot apply, adapted to stock
 XOS 16 and its vendor doze JSON allowlist.
+
+## 1.4.3
+
+- Fix the XOS 16 doze JSON filter on CRLF files. The original
+  `/system_ext/etc/vconfig/tranusf/config/doze/doze.json` uses `\r\n`, so the
+  removed package line retained a trailing CR and the safety check aborted
+  installation with "A target package remains in the rewritten JSON overlay".
+- Preserve CRLF line endings and valid JSON while removing the GMS/GSF/vending
+  entries; extend the regression test with CRLF input and the pulled ROM file.
 
 ## 1.4.2
 

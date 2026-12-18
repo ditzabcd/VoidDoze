@@ -2,14 +2,14 @@
 
 VoidDoze adalah modul KernelSU Next/Magisk yang membuat **Google Play services dan Play Store ikut dibatasi Doze** dengan mencabut pengecualian allowlist lewat overlay XML/JSON, lalu menerapkan timer idle **sekali saat boot**.
 
-Versi 1.4.2 disesuaikan dengan **stock XOS 16 resmi** build `X6886-16.3.0.165SP09(OP007PF001AZ)` dan tetap seminimal mungkin:
+Versi 1.4.3 disesuaikan dengan **stock XOS 16 resmi** build `X6886-16.3.0.165SP09(OP007PF001AZ)` dan tetap seminimal mungkin:
 
 - **Tanpa Action.** Tidak ada tombol, tidak ada menu, tidak ada status.
 - **Tanpa restore.** Tidak ada snapshot, jurnal, marker, atau state di `/data`.
 - **Tanpa daemon.** Tidak ada service, polling, loop, atau logger.
 - **Tanpa paksaan.** Modul hanya menulis setting; tidak memanggil `force-idle`, tidak membunuh GMS, tidak membekukan aplikasi.
 
-**Batas klaim:** XML dan JSON allowlist XOS 16 sudah diperiksa read-only; hasil setelah instalasi 1.4.2 belum diverifikasi di perangkat. Timer 20 detik memulai tahap deep idle, bukan batas maksimum waktu mencapai `IDLE`. Modul tidak menjamin deep sleep/suspend. Notifikasi/FCM dapat tertunda.
+**Batas klaim:** XML dan JSON allowlist XOS 16 sudah diperiksa read-only; hasil setelah instalasi 1.4.3 belum diverifikasi di perangkat. Timer 20 detik memulai tahap deep idle, bukan batas maksimum waktu mencapai `IDLE`. Modul tidak menjamin deep sleep/suspend. Notifikasi/FCM dapat tertunda.
 
 ## Yang dilakukan modul
 
@@ -54,7 +54,7 @@ Hanya entri **user** `com.google.android.gms`, `com.google.android.gsf`, dan `co
 ## Instalasi
 
 1. Bila memakai KernelSU Next dan belum punya metamodule: pasang `meta-overlayfs` atau `VoidZMount`, lalu reboot.
-2. Pasang `VoidDoze-v1.4.2.zip` dari root manager.
+2. Pasang `VoidDoze-v1.4.3.zip` dari root manager.
 3. Reboot. Tidak ada langkah tambahan.
 
 Verifikasi opsional (butuh root/ADB):

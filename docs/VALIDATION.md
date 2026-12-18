@@ -1,4 +1,4 @@
-# Audit dan validasi VoidDoze 1.4.2
+# Audit dan validasi VoidDoze 1.4.3
 
 ## Pembaruan stock XOS 16
 
@@ -30,7 +30,8 @@ jaminan `IDLE` dalam 20 detik atau kernel suspend.
 
 Installer sekarang mem-patch XML dan JSON. Untuk JSON, hanya entri paket
 target yang dihapus dari array; paket lain, key, format, dan validitas JSON
-dipertahankan. Tes dengan file asli hasil `adb pull`:
+dipertahankan. File XOS 16 memakai akhir baris CRLF; filter 1.4.3
+menanganinya tanpa mengubah akhir baris. Tes dengan file asli hasil `adb pull`:
 
 ```sh
 python3 -B tests/check.py /tmp/opencode/xos16-google.xml /tmp/opencode/xos16-doze.json
@@ -38,7 +39,9 @@ python3 -B tests/check.py /tmp/opencode/xos16-google.xml /tmp/opencode/xos16-doz
 
 Hasil: `PASS: XML overlay, silent boot timers, user allowlist, installer
 layouts, packaging.` Tidak ada reboot atau flash perangkat dilakukan; efek
-setelah instalasi 1.4.2 belum diuji di perangkat.
+setelah instalasi 1.4.3 belum diuji di perangkat. Percobaan instalasi 1.4.2
+di perangkat gagal pada pengecekan JSON karena akhir baris CRLF; perbaikan
+1.4.3 sudah lolos tes file asli.
 
 ## Riwayat OxygenOS 16
 
@@ -62,7 +65,7 @@ Hasil pascainstalasi 1.4.1 belum diuji; catatan berikut adalah riwayat 1.4.0.
 
 ## Ringkasan
 
-1.4.2 adalah penyederhanaan sengaja: hanya overlay XML/JSON dan satu kali
+1.4.3 adalah penyederhanaan sengaja: hanya overlay XML/JSON dan satu kali
 apply saat boot. Tidak ada Action, restore, snapshot, jurnal, marker, state,
 daemon, polling, atau logger. Timer idle dipercepat menjadi light 10 detik dan
 deep 20 detik, tetapi modul tidak memanggil `force-idle` dan tidak menjamin
@@ -115,7 +118,7 @@ Yang diuji dengan BusyBox ash dan perintah Android tiruan:
 
 - **Diuji lokal:** logika skrip dan simulasi format Android; bukan implementasi SettingsProvider, DeviceIdleController, atau overlay KernelSU sebenarnya.
 - **Diuji read-only di perangkat (1.3.0):** install, reboot, dan overlay nyata dengan VoidZMount; `light_after_inactive_to=10000`; GMS/vending tidak lagi di `whitelist`/`sys-whitelist`; file XML terbaca dalam versi terpatch.
-- **Belum diuji di perangkat (1.4.2):** instalasi pada stock XOS 16, efek JSON/XML setelah reboot, `inactive_to=20000`, efek pada deep Doze, FCM/notifikasi, alarm, sinkronisasi, suspend SoC, drain baterai, temperatur, dan charging. Metamodule juga belum terpasang di perangkat saat audit.
+- **Belum diuji di perangkat (1.4.3):** instalasi pada stock XOS 16, efek JSON/XML setelah reboot, `inactive_to=20000`, efek pada deep Doze, FCM/notifikasi, alarm, sinkronisasi, suspend SoC, drain baterai, temperatur, dan charging. Metamodule juga belum terpasang di perangkat saat audit.
 - Hotspot, charging, layar nyala, sensor gerak, alarm, dan wakelock tetap dapat menahan deep Doze/suspend. Timer yang dipercepat bukan bukti deep sleep.
 - Tidak ada klaim CPU/RAM nol, charging lebih cepat, suhu turun, atau notifikasi tepat waktu.
 
