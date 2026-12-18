@@ -1,7 +1,7 @@
 id=VoidDoze
 name=VoidDoze
-version=1.4.0
-versionCode=140
+version=1.4.2
+versionCode=142
 author=ditzz
-description=GMS/vending Doze allowlist overlay plus silent one-shot boot timers: 10s light idle, 20s deep idle. No Action, no restore, no daemon.
+description=GMS/vending XML and XOS 16 doze JSON allowlist overlay with 10s light / 20s deep entry timers. Silent boot apply; actual idle entry depends on Android. No Action or daemon.
 updateJson=https://raw.githubusercontent.com/ditzabcd/VoidDoze/main/module.json

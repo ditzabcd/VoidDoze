@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUSYBOX = shutil.which("busybox") or "/usr/lib/initcpio/busybox"
+PROFILE = "light_after_inactive_to=10000,inactive_to=20000,idle_after_inactive_to=0,flex_time_short=1000"
 MOCK = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -81,6 +83,22 @@ PLATFORM_XML = '''<?xml version="1.0" encoding="utf-8"?>
 </permissions>
 '''
 
+DOZE_JSON = '''{
+    "version": "1.0",
+    "enable": "true",
+    "allow-in-idle-user-app": [
+        "com.example.keep",
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.google.android.gsf",
+        "com.transsion.keep"
+    ],
+    "allow-in-power-save-except-idle": [
+        "com.other.keep"
+    ]
+}
+'''
+
 
 def main():
     if not Path(BUSYBOX).is_file():
@@ -112,6 +130,9 @@ def main():
         (rootfs / "system/etc/sysconfig/system-google.xml").write_text(GOOGLE_XML)
         (rootfs / "system/etc/permissions").mkdir(parents=True)
         (rootfs / "system/etc/permissions/platform.xml").write_text(PLATFORM_XML)
+        doze_rel = "system_ext/etc/vconfig/tranusf/config/doze/doze.json"
+        (rootfs / doze_rel).parent.mkdir(parents=True)
+        (rootfs / doze_rel).write_text(DOZE_JSON)
         marker = base / "metamodule"
         marker.touch()
         modules_root = base / "modules"
@@ -170,11 +191,11 @@ BOOTMODE=true
             return any(line.split(",")[0] == cat and line.split(",")[1] == pkg
                        for line in read()["whitelist"] if "," in line)
 
-        # Silent boot apply: replace only the two timers, keep every other key.
-        reset("custom=7,light_after_inactive_to=20000,inactive_to=60000,another=ok")
+        # Replace all entry delays, including OxygenOS's pending delay and flex.
+        reset("custom=7,light_after_inactive_to=20000,inactive_to=60000,another=ok,idle_after_inactive_to=60000,flex_time_short=60000")
         result = run()
         assert result.stdout.strip() == "" and result.stderr.strip() == ""
-        assert read()["constants"] == "custom=7,another=ok,light_after_inactive_to=10000,inactive_to=20000"
+        assert read()["constants"] == "custom=7,another=ok," + PROFILE
         assert not has_category("com.google.android.gms", "user")
         assert not has_category("com.google.android.gsf", "user")
         assert has_category("com.google.android.gms", "system-excidle")
@@ -187,12 +208,12 @@ BOOTMODE=true
         data = read(); data["calls"] = []; db.write_text(json.dumps(data))
         run()
         assert not any(call[:2] == ["settings", "put"] for call in read()["calls"])
-        assert read()["constants"] == "custom=7,another=ok,light_after_inactive_to=10000,inactive_to=20000"
+        assert read()["constants"] == "custom=7,another=ok," + PROFILE
 
         # A null/empty base profile becomes exactly the two managed timers.
         reset("null")
         run()
-        assert read()["constants"] == "light_after_inactive_to=10000,inactive_to=20000"
+        assert read()["constants"] == PROFILE
         assert not has_category("com.google.android.gms", "user")
 
         # Unreadable Settings still cleans the user allowlist but writes no timer.
@@ -232,11 +253,19 @@ BOOTMODE=true
         assert permissions_overlay.is_file()
         assert "allow-in-idle-user-app package=\"com.android.vending\"" not in permissions_overlay.read_text()
         assert "allow-in-power-save package=\"com.example.keep\"" in permissions_overlay.read_text()
+        doze_overlay = module / doze_rel
+        doze_data = json.loads(doze_overlay.read_text())
+        assert doze_data["allow-in-idle-user-app"] == [
+            "com.example.keep", "com.transsion.keep"]
+        assert doze_data["allow-in-power-save-except-idle"] == ["com.other.keep"]
+        assert doze_data["enable"] == "true"
         assert (rootfs / "product/etc/sysconfig/google.xml").read_text() == GOOGLE_XML
         assert (rootfs / "system/etc/sysconfig/system-google.xml").read_text() == GOOGLE_XML
         assert (rootfs / "system/etc/permissions/platform.xml").read_text() == PLATFORM_XML
+        assert (rootfs / doze_rel).read_text() == DOZE_JSON
         assert not (module / "state").exists()
         shutil.rmtree(module / "product")
+        shutil.rmtree(module / "system_ext")
         shutil.rmtree(module / "system")
 
         # In-place upgrade: the active module already exposes patched files, so
@@ -251,8 +280,11 @@ BOOTMODE=true
         (old_module / "module.prop").write_text("id=VoidDoze\nversionCode=130\n")
         (old_module / "product/etc/sysconfig").mkdir(parents=True)
         (old_module / "system/etc/permissions").mkdir(parents=True)
+        old_doze_dir = old_module / "system_ext/etc/vconfig/tranusf/config/doze"
+        old_doze_dir.mkdir(parents=True)
         (old_module / "product/etc/sysconfig/google.xml").write_text("patched\n")
         (old_module / "system/etc/permissions/platform.xml").write_text("patched\n")
+        (old_doze_dir / "doze.json").write_text("{}\n")
         targets = ('com.google.android.gms', 'com.android.vending')
         patched_google = "\n".join(
             line for line in GOOGLE_XML.splitlines()
@@ -262,15 +294,24 @@ BOOTMODE=true
             if 'allow-in-idle-user-app package="com.android.vending"' not in line) + "\n"
         (rootfs / "product/etc/sysconfig/google.xml").write_text(patched_google)
         (rootfs / "system/etc/permissions/platform.xml").write_text(patched_platform)
+        (rootfs / doze_rel).write_text(DOZE_JSON.replace(
+            '        "com.android.vending",\n', "").replace(
+            '        "com.google.android.gms",\n', "").replace(
+            '        "com.google.android.gsf",\n', ""))
         result = install(upgrade_module, {"OLD_MODULE": str(old_module)})
         assert result.returncode == 0, result.stdout + result.stderr
         upgraded_google = upgrade_module / "product/etc/sysconfig/google.xml"
         upgraded_platform = upgrade_module / "system/etc/permissions/platform.xml"
+        upgraded_doze = upgrade_module / doze_rel
         assert upgraded_google.is_file() and upgraded_platform.is_file()
+        assert upgraded_doze.is_file()
         assert not any(target in upgraded_google.read_text() for target in targets)
         assert "allow-in-idle-user-app package=\"com.android.vending\"" not in upgraded_platform.read_text()
+        assert json.loads(upgraded_doze.read_text())["allow-in-idle-user-app"] == [
+            "com.example.keep", "com.transsion.keep"]
         (rootfs / "product/etc/sysconfig/google.xml").write_text(GOOGLE_XML)
         (rootfs / "system/etc/permissions/platform.xml").write_text(PLATFORM_XML)
+        (rootfs / doze_rel).write_text(DOZE_JSON)
 
         # A mountless metamodule (VoidZMount) declares metamodule=true instead
         # of creating /data/adb/metamodule, so marker-only detection is wrong.
@@ -281,7 +322,10 @@ BOOTMODE=true
         result = install(module, {"METAMODULE_MARKER": missing_marker})
         assert result.returncode == 0, result.stdout + result.stderr
         assert (module / "product/etc/sysconfig/google.xml").is_file()
+        assert json.loads((module / doze_rel).read_text())[
+            "allow-in-idle-user-app"] == ["com.example.keep", "com.transsion.keep"]
         shutil.rmtree(module / "product")
+        shutil.rmtree(module / "system_ext")
         shutil.rmtree(module / "system")
 
         # A disabled metamodule is not active and must not satisfy the check.
@@ -305,6 +349,11 @@ BOOTMODE=true
         assert not (magisk_module / "system/system").exists()
         assert (magisk_module / "system/etc/sysconfig/system-google.xml").is_file()
         assert (magisk_module / "system/etc/permissions/platform.xml").is_file()
+        magisk_doze = magisk_module / "system" / doze_rel
+        assert magisk_doze.is_file()
+        assert json.loads(magisk_doze.read_text())["allow-in-idle-user-app"] == [
+            "com.example.keep", "com.transsion.keep"]
+        assert not (magisk_module / "system_ext").exists()
         assert "allow-in-idle-user-app package=\"com.android.vending\"" not in (
             magisk_module / "system/etc/permissions/platform.xml").read_text()
         assert "allow-in-power-save package=\"com.google.android.gms\"" not in magisk_overlay.read_text()
@@ -316,6 +365,42 @@ BOOTMODE=true
         result = install(module, {"METAMODULE_MARKER": missing_marker,
                                   "MODULES_ROOT": str(empty_root)})
         assert result.returncode != 0 and "metamodule" in result.stdout
+
+        # Optionally exercise the installer on XML pulled read-only from a ROM.
+        if len(sys.argv) > 1:
+            actual = Path(sys.argv[1]).read_text()
+            (rootfs / "product/etc/sysconfig/google.xml").write_text(actual)
+            result = install(module)
+            assert result.returncode == 0, result.stdout + result.stderr
+            patched = ET.parse(module / "product/etc/sysconfig/google.xml").getroot()
+            original = ET.fromstring(actual)
+            exemptions = {"allow-in-power-save", "allow-in-data-usage-save",
+                          "allow-unthrottled-location", "allow-ignore-location-settings",
+                          "allow-in-power-save-except-idle", "allow-in-idle-user-app"}
+            def element(node):
+                return (node.tag, node.attrib, (node.text or "").strip(),
+                        [element(child) for child in node])
+            expected = [element(node) for node in original
+                        if not (node.tag in exemptions and node.get("package") in
+                                ("com.google.android.gms", "com.android.vending"))]
+            assert [element(node) for node in patched] == expected
+            assert (rootfs / "product/etc/sysconfig/google.xml").read_text() == actual
+            if len(sys.argv) > 2:
+                actual_doze = Path(sys.argv[2]).read_text()
+                (rootfs / doze_rel).write_text(actual_doze)
+                result = install(module)
+                assert result.returncode == 0, result.stdout + result.stderr
+                patched_doze = json.loads((module / doze_rel).read_text())
+                original_doze = json.loads(actual_doze)
+                blocked = {"com.google.android.gms", "com.google.android.gsf",
+                           "com.android.vending"}
+                for key, value in original_doze.items():
+                    if isinstance(value, list):
+                        expected_list = [item for item in value if item not in blocked]
+                        assert patched_doze[key] == expected_list
+                    else:
+                        assert patched_doze[key] == value
+                assert (rootfs / doze_rel).read_text() == actual_doze
 
         # Boot makes no package, charging, CPU, kernel, or device_config writes.
         reset("light_after_inactive_to=20000")
@@ -346,7 +431,7 @@ BOOTMODE=true
     assert archive.read_bytes() == first, "Packaging must be reproducible"
     prop = (ROOT / "module.prop").read_text()
     metadata = json.loads((ROOT / "module.json").read_text())
-    assert "version=1.4.0" in prop and "versionCode=140" in prop
+    assert "version=1.4.2" in prop and "versionCode=142" in prop
     assert archive.name in metadata["zipUrl"]
     print("PASS: XML overlay, silent boot timers, user allowlist, installer layouts, packaging.")
 

@@ -3,13 +3,14 @@
 # One-shot, silent boot apply. No daemon, no polling, no logging, no state.
 MODDIR=${0%/*}
 TARGET_PACKAGES="com.google.android.gms com.google.android.gsf com.android.vending"
-PROFILE="light_after_inactive_to=10000,inactive_to=20000"
+PROFILE="light_after_inactive_to=10000,inactive_to=20000,idle_after_inactive_to=0,flex_time_short=1000"
 
 [ -f "$MODDIR/disable" ] && exit 0
 [ -f "$MODDIR/remove" ] && exit 0
 command -v settings >/dev/null 2>&1 || exit 0
 
-# Keep every other device_idle_constants entry, replace only the two timers.
+# Keep unrelated constants. XOS 16 has an idle-pending delay and a 60-second
+# light alarm flex; shorten these without forcing idle or sensors.
 if CURRENT=$(settings get global device_idle_constants 2>/dev/null) &&
    [ -n "$CURRENT" ] && command -v awk >/dev/null 2>&1; then
   MERGED=$(printf '%s\n' "$CURRENT" | awk -F, -v profile="$PROFILE" '
@@ -21,7 +22,8 @@ if CURRENT=$(settings get global device_idle_constants 2>/dev/null) &&
         key = entry
         sub(/=.*/, "", key)
         gsub(/^[ \t]+|[ \t]+$/, "", key)
-        if (key == "light_after_inactive_to" || key == "inactive_to") continue
+        if (key == "light_after_inactive_to" || key == "inactive_to" ||
+            key == "idle_after_inactive_to" || key == "flex_time_short") continue
         output = output entry ","
       }
       print output profile

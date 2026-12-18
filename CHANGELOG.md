@@ -1,7 +1,43 @@
 # Changelog
 
-Version 1.4.0 is the current project version: a deliberately minimal module
-with no Action, no restore, and a silent one-shot boot apply.
+Version 1.4.2 is the current project version: a deliberately minimal module
+with no Action, no restore, and a silent one-shot boot apply, adapted to stock
+XOS 16 and its vendor doze JSON allowlist.
+
+## 1.4.2
+
+- Inspect stock XOS 16 build `X6886-16.3.0.165SP09(OP007PF001AZ)`, Android
+  16/API 36, slot B, through read-only ADB.
+- Keep the `/product/etc/sysconfig/google.xml` XML overlay for GMS/vending.
+  On this ROM `/system/etc/permissions/platform.xml` has no active
+  `allow-in-idle-user-app` tag.
+- Add overlay patching for the XOS/Transsion doze JSON at
+  `/system_ext/etc/vconfig/tranusf/config/doze/doze.json`, removing
+  `com.google.android.gms`, `com.google.android.gsf`, and
+  `com.android.vending` from its allowlist arrays while preserving valid JSON,
+  other packages, and unrelated keys. Also scan the vendor path named by the
+  platform.xml comment.
+- Preserve patched JSON overlays during in-place reinstall in both KernelSU
+  partition-root and Magisk `system/` layouts.
+- Verify with the actual pulled XOS 16 XML (6958 byte, SHA-256
+  `ef66c2267ab316b3511958cd829ea606aa27cf9e6be260fe4fe3f71ac1101629`) and
+  doze JSON (2881 byte, SHA-256
+  `03ab5f2df493826d417cf5023a5e64b5b9db7d14eda7ad9817cd6bf42a7e79b3`).
+- Device read-only state before install: KernelSU Next 3.4.2 root active, no
+  modules or metamodule installed; GMS and vending are in system/system-excidle
+  and sys-whitelist; `device_idle_constants` is `null`. Post-install behavior
+  remains unverified; no flash or reboot was performed.
+
+## 1.4.1
+
+- Inspect OxygenOS 16 build CPH2491_16.0.2.500(EX01), Android 16/API 36:
+  exemptions remain in `/product/etc/sysconfig/google.xml`.
+- Set `idle_after_inactive_to=0` to remove the additional deep idle pending
+  delay, and `flex_time_short=1000` to reduce light alarm scheduling tolerance.
+  Retain light 10s and initial deep 20s timers, without forcing idle or sensors.
+- Clarify that deep idle entry can exceed 20s and is not proof of CPU suspend.
+- Validate the installer against the actual OxygenOS product XML, preserving
+  unrelated XML elements. Post-install behavior remains unverified.
 
 ## 1.4.0
 
